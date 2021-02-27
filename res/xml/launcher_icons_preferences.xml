@@ -32,6 +32,24 @@
         android:key="pref_folder_shape"
         android:title="@string/folder_shape_title" />
 
+    <com.android.launcher3.settings.preferences.CustomSeekBarPreference
+        android:key="pref_icon_size"
+        android:title="@string/icon_size_title"
+        android:persistent="true"
+        android:max="150"
+        settings:min="50"
+        settings:units="%"
+        android:defaultValue="100" />
+
+    <com.android.launcher3.settings.preferences.CustomSeekBarPreference
+        android:key="pref_font_size"
+        android:title="@string/font_size_title"
+        android:persistent="true"
+        android:max="150"
+        settings:min="50"
+        settings:units="%"
+        android:defaultValue="100" />
+
     <com.android.launcher3.settings.NotificationDotsPreference
         android:key="pref_icon_badging"
         android:title="@string/notification_dots_title"
