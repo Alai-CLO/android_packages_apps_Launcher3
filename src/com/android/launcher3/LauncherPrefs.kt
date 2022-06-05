@@ -474,6 +474,7 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
         @JvmField
         val SLEEP_GESTURE_ANIMATION_STYLE =
             backedUpItem("pref_sleep_gesture_animation_style", "suction")
+        @JvmField val ROW_HEIGHT = backedUpItem("pref_row_height", 100)
         @JvmField
         val PROMISE_ICON_IDS = nonRestorableItem(InstallSessionHelper.PROMISE_ICON_IDS, "")
         @JvmField val WALLPAPER_CAROUSEL = backedUpItem("pref_wallpaper_carousel", true)

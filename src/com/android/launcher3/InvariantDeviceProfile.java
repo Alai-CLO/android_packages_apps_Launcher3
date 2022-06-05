@@ -26,6 +26,7 @@ import static com.android.launcher3.LauncherPrefs.FONT_SIZE;
 import static com.android.launcher3.LauncherPrefs.GRID_NAME;
 import static com.android.launcher3.LauncherPrefs.ICON_SIZE;
 import static com.android.launcher3.LauncherPrefs.NON_FIXED_LANDSCAPE_GRID_NAME;
+import static com.android.launcher3.LauncherPrefs.ROW_HEIGHT;
 import static com.android.launcher3.LauncherPrefs.SHOW_DESKTOP_LABELS;
 import static com.android.launcher3.LauncherPrefs.SHOW_DRAWER_LABELS;
 import static com.android.launcher3.LauncherPrefs.SHOW_HOTSEAT_QSB;
@@ -322,6 +323,7 @@ public class InvariantDeviceProfile {
             } else if (FONT_SIZE.getSharedPrefKey().equals(key) ||
                     ICON_SIZE.getSharedPrefKey().equals(key) ||
                     ENABLE_TWOLINE_ALLAPPS_TOGGLE.getSharedPrefKey().equals(key) ||
+                    ROW_HEIGHT.getSharedPrefKey().equals(key) ||
                     IconDatabase.KEY_ICON_PACK.equals(key) ||
                     ThemeManager.PREF_RESHAPE_PACK_ICONS.getSharedPrefKey().equals(key) ||
                     LauncherPrefs.HOTSEAT_BOTTOM_SPACE_DEFAULT.getSharedPrefKey().equals(key)) {
@@ -330,12 +332,12 @@ public class InvariantDeviceProfile {
         };
         prefs.addListener(prefListener, FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
                 WORKSPACE_ITEMS_LABEL_HIDDEN, ALLAPPS_ICON_CUSTOMIZATION, SHOW_DESKTOP_LABELS,
-                SHOW_DRAWER_LABELS, SHOW_HOTSEAT_QSB, FONT_SIZE, ICON_SIZE,
+                SHOW_DRAWER_LABELS, SHOW_HOTSEAT_QSB, FONT_SIZE, ICON_SIZE, ROW_HEIGHT,
                 LauncherPrefs.HOTSEAT_BOTTOM_SPACE_DEFAULT, ThemeManager.PREF_RESHAPE_PACK_ICONS);
         lifeCycle.addCloseable(() -> prefs.removeListener(prefListener,
                 FIXED_LANDSCAPE_MODE, ENABLE_TWOLINE_ALLAPPS_TOGGLE,
                 WORKSPACE_ITEMS_LABEL_HIDDEN, ALLAPPS_ICON_CUSTOMIZATION, SHOW_DESKTOP_LABELS,
-                SHOW_DRAWER_LABELS, SHOW_HOTSEAT_QSB, FONT_SIZE, ICON_SIZE,
+                SHOW_DRAWER_LABELS, SHOW_HOTSEAT_QSB, FONT_SIZE, ICON_SIZE, ROW_HEIGHT,
                 LauncherPrefs.HOTSEAT_BOTTOM_SPACE_DEFAULT, ThemeManager.PREF_RESHAPE_PACK_ICONS));
 
         SimpleBroadcastReceiver localeReceiver = new SimpleBroadcastReceiver(context,
