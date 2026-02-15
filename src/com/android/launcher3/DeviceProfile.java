@@ -411,7 +411,8 @@ public class DeviceProfile {
                     /*isVerticalBarLayout*/ isVerticalBarLayout(),
                     /*res*/ res,
                     /*displayOptionSpec*/ displayOptionSpec,
-                    /*allAppsTopPadding*/ allAppsTopPadding
+                    /*allAppsTopPadding*/ allAppsTopPadding,
+                    /*allAppsCellHeightMultiplier*/ mAllAppsCellHeightMultiplier
             );
         } else {
             mAllAppsProfile = AllAppsProfile.Factory.createAllAppsProfile(
@@ -424,7 +425,8 @@ public class DeviceProfile {
                     /*deviceProperties*/ mDeviceProperties,
                     /*context*/ context,
                     /* allAppsTopPadding */ allAppsTopPadding,
-                    /* displayOptionSpec */ displayOptionSpec
+                    /* displayOptionSpec */ displayOptionSpec,
+                    /*allAppsCellHeightMultiplier*/ mAllAppsCellHeightMultiplier
             );
         }
 
