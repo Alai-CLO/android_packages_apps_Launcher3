@@ -419,5 +419,7 @@
     <string name="ambient_cue_autofill_action">autofill</string>
 
     <!-- Memory Boost -->
-    <string name="memory_boost_applied">Memory optimized</string>
+    <string name="memory_clear_freed">Freed %1$s of memory</string>
+    <string name="memory_clear_optimal">System in optimal condition</string>
+    <string name="memory_clear_usage">Memory in use: %1$s / %2$s</string>
 </resources>

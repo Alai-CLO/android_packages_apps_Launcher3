@@ -186,6 +186,7 @@ import com.android.launcher3.util.ViewPool;
 import com.android.quickstep.BaseContainerInterface;
 import com.android.quickstep.GestureState;
 import com.android.quickstep.HighResLoadingState;
+import com.android.quickstep.LockedTaskManager;
 import com.android.quickstep.OverviewCommandHelper;
 import com.android.quickstep.OverviewComponentObserver;
 import com.android.quickstep.RecentsAnimationController;
@@ -964,19 +965,12 @@ public abstract class RecentsView<
     protected abstract void initialiseInjectables();
 
     private void performMemoryBoost() {
+        if (mClearAllButton.isPerformingMemoryBoost()) return;
         mClearAllButton.setMemoryBoostInProgress(true);
         mClearAllButton.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-
-        UI_HELPER_EXECUTOR.execute(() -> {
-            MemoryUtils.releaseMemory();
-
-            mClearAllButton.postDelayed(() -> {
-                mClearAllButton.setMemoryBoostInProgress(false);
-                Toast.makeText(getContext(),
-                    R.string.memory_boost_applied,
-                    Toast.LENGTH_SHORT).show();
-            }, 500);
-        });
+        MemoryUtils.clearMemory(getContext(),
+                LockedTaskManager.getInstance(getContext()).getLockedPackages(),
+                () -> mClearAllButton.setMemoryBoostInProgress(false));
     }
 
     public OverScroller getScroller() {
