@@ -1145,6 +1145,10 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
             mFolderIcon.setVisibility(View.VISIBLE);
             mFolderIcon.setIconVisible(true);
             mFolderIcon.mFolderName.getFloatingViewTextAlpha().setValue(1f);
+            Folder openFolder = getOpen(mActivityContext);
+            if (openFolder != null && openFolder != this && openFolder.mBackdropBlur != null) {
+                openFolder.mBackdropBlur.clearCrossWindowBlur();
+            }
             if (wasAnimated) {
                 mFolderIcon.animateBgShadowAndStroke();
                 mFolderIcon.onFolderClose(mContent.getCurrentPage());
