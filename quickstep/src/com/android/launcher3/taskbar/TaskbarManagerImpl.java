@@ -117,12 +117,14 @@ import kotlin.Unit;
 import kotlinx.coroutines.CoroutineDispatcher;
 
 import java.io.PrintWriter;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.lang.ref.WeakReference;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.lang.ref.WeakReference;
 
 import javax.inject.Inject;
@@ -380,75 +382,61 @@ public class TaskbarManagerImpl {
                 v -> onSettingChanged(v, TaskbarActivityContext::isInKidsMode));
         cleanupTasks.addCloseable(getTaskbarUiThread(), navBarKidsModeSafeCloseable);
 
-        AtomicBoolean initialEnableTaskbar = new AtomicBoolean(true);
+        AtomicReference<Object> lastEnableTaskbar = new AtomicReference<>();
         var enableTaskbarSafeCloseable = settingsCache.getListenableRef(ENABLE_TASKBAR_URI)
                 .forEach(getTaskbarUiThread(), v -> {
-                    if (!initialEnableTaskbar.getAndSet(false)) {
-                        restartForTaskbarChanges();
-                    }
+                    restartIfValueChanged(lastEnableTaskbar, v);
                     return null;
                 });
         cleanupTasks.addCloseable(getTaskbarUiThread(), enableTaskbarSafeCloseable);
 
-        AtomicBoolean initialForceShowNavbar = new AtomicBoolean(true);
+        AtomicReference<Object> lastForceShowNavbar = new AtomicReference<>();
         var forceShowNavbarSafeCloseable = settingsCache.getListenableRef(FORCE_SHOW_NAVBAR_URI)
                 .forEach(getTaskbarUiThread(), v -> {
-                    if (!initialForceShowNavbar.getAndSet(false)) {
-                        restartForTaskbarChanges();
-                    }
+                    restartIfValueChanged(lastForceShowNavbar, v);
                     return null;
                 });
         cleanupTasks.addCloseable(getTaskbarUiThread(), forceShowNavbarSafeCloseable);
 
-        AtomicBoolean initialNavigationBarKeyOrder = new AtomicBoolean(true);
+        AtomicReference<Object> lastNavigationBarKeyOrder = new AtomicReference<>();
         var navigationBarKeyOrderSafeCloseable =
                 settingsCache.getListenableRef(NAVIGATIONBAR_KEY_ORDER_URI)
                         .forEach(getTaskbarUiThread(), v -> {
-                            if (!initialNavigationBarKeyOrder.getAndSet(false)) {
-                                restartForTaskbarChanges();
-                            }
-                    return null;
+                            restartIfValueChanged(lastNavigationBarKeyOrder, v);
+                            return null;
                         });
         cleanupTasks.addCloseable(getTaskbarUiThread(), navigationBarKeyOrderSafeCloseable);
 
-        AtomicBoolean initialNavBarLayout = new AtomicBoolean(true);
+        AtomicReference<Object> lastNavBarLayout = new AtomicReference<>();
         var navBarLayoutSafeCloseable = settingsCache.getListenableRef(NAV_BAR_LAYOUT_URI)
                 .forEach(getTaskbarUiThread(), v -> {
-                    if (!initialNavBarLayout.getAndSet(false)) {
-                        restartForTaskbarChanges();
-                    }
+                    restartIfValueChanged(lastNavBarLayout, v);
                     return null;
                 });
         cleanupTasks.addCloseable(getTaskbarUiThread(), navBarLayoutSafeCloseable);
 
-        AtomicBoolean initialGestureNavbarLengthMode = new AtomicBoolean(true);
+        AtomicReference<Object> lastGestureNavbarLengthMode = new AtomicReference<>();
         var gestureNavbarLengthModeSafeCloseable = settingsCache
                 .getListenableRef(GESTURE_NAVBAR_LENGTH_MODE_URI)
                 .forEach(getTaskbarUiThread(), v -> {
-                    if (!initialGestureNavbarLengthMode.getAndSet(false)) {
-                        restartForTaskbarChanges();
-                    }
+                    restartIfValueChanged(lastGestureNavbarLengthMode, v);
                     return null;
                 });
         cleanupTasks.addCloseable(getTaskbarUiThread(), gestureNavbarLengthModeSafeCloseable);
 
-        AtomicBoolean initialGestureNavbarHeightMode = new AtomicBoolean(true);
+        AtomicReference<Object> lastGestureNavbarHeightMode = new AtomicReference<>();
         var gestureNavbarHeightModeSafeCloseable = settingsCache
                 .getListenableRef(GESTURE_NAVBAR_HEIGHT_MODE_URI)
                 .forEach(getTaskbarUiThread(), v -> {
-                    if (!initialGestureNavbarHeightMode.getAndSet(false)) {
-                        restartForTaskbarChanges();
-                    }
+                    restartIfValueChanged(lastGestureNavbarHeightMode, v);
                     return null;
                 });
         cleanupTasks.addCloseable(getTaskbarUiThread(), gestureNavbarHeightModeSafeCloseable);
 
-        AtomicBoolean initialNavbarImeSpace = new AtomicBoolean(true);
+        AtomicReference<Object> lastNavbarImeSpace = new AtomicReference<>();
         var navbarImeSpaceSafeCloseable = settingsCache.getListenableRef(NAVBAR_IME_SPACE_URI)
                 .forEach(getTaskbarUiThread(), v -> {
-                    if (!initialNavbarImeSpace.getAndSet(false)) {
-                        restartForTaskbarChanges();
-                    }
+                    restartIfValueChanged(lastNavbarImeSpace, v);
                     return null;
                 });
         cleanupTasks.addCloseable(getTaskbarUiThread(), navbarImeSpaceSafeCloseable);
@@ -458,14 +446,12 @@ public class TaskbarManagerImpl {
                         v -> onSettingChanged(v, TaskbarActivityContext::isNavbarHintEnabled));
         cleanupTasks.addCloseable(getTaskbarUiThread(), enableNavbarHintSafeCloseable);
 
-        AtomicBoolean initialGestureNavbarAutoHide = new AtomicBoolean(true);
+        AtomicReference<Object> lastGestureNavbarAutoHide = new AtomicReference<>();
         var gestureNavbarAutoHideSafeCloseable =
                 settingsCache.getListenableRef(GESTURE_NAVBAR_AUTO_HIDE_URI)
                         .forEach(getTaskbarUiThread(), v -> {
-                            if (!initialGestureNavbarAutoHide.getAndSet(false)) {
-                                restartForTaskbarChanges();
-                            }
-                    return null;
+                            restartIfValueChanged(lastGestureNavbarAutoHide, v);
+                            return null;
                         });
         cleanupTasks.addCloseable(getTaskbarUiThread(), gestureNavbarAutoHideSafeCloseable);
 
@@ -1124,6 +1110,13 @@ public class TaskbarManagerImpl {
                 taskbar.onNavigationBarLumaSamplingEnabled(displayId, enable);
             }
         });
+    }
+
+    private void restartIfValueChanged(AtomicReference<Object> lastValue, Object newValue) {
+        Object prev = lastValue.getAndSet(newValue);
+        if (prev != null && !Objects.equals(prev, newValue)) {
+            restartForTaskbarChanges();
+        }
     }
 
     private void restartForTaskbarChanges() {
