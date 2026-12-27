@@ -260,6 +260,7 @@ public class MotionPauseDetector {
         setOnMotionPauseListener(null);
         mIsTrackpadGesture = false;
         mIsPaused = mHasEverBeenPaused = false;
+        mDisallowPause = false;
         mSlowStartTime = 0;
         mForcePauseTimeout.cancelAlarm();
     }
