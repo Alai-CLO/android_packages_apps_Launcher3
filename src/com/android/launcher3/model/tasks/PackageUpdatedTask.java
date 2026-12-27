@@ -239,7 +239,7 @@ public class PackageUpdatedTask implements ModelUpdateTask {
             taskController.bindUpdatedWidgets(dataModel);
         }
 
-        if (needsRestart) {
+        if (needsRestart && Utilities.isSetupComplete(context)) {
             Toast.makeText(context, R.string.updating_launcher_components, Toast.LENGTH_SHORT).show();
             Utilities.restart(context);
         }

@@ -1127,6 +1127,9 @@ public class TaskbarManagerImpl {
     }
 
     private void restartForTaskbarChanges() {
+        if (!Utilities.isSetupComplete(mBaseContext)) {
+            return;
+        }
         Toast.makeText(mBaseContext, R.string.restarting_launcher_changes,
                 Toast.LENGTH_SHORT).show();
         Utilities.restart(mBaseContext);

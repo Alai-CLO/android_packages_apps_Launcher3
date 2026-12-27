@@ -930,11 +930,26 @@ public final class Utilities {
         }
     }
 
+    public static boolean isSetupComplete(@Nullable Context context) {
+        if (context == null) {
+            return false;
+        }
+        return Settings.Global.getInt(context.getContentResolver(),
+                Settings.Global.DEVICE_PROVISIONED, 0) != 0
+                && Settings.Secure.getInt(context.getContentResolver(),
+                Settings.Secure.USER_SETUP_COMPLETE, 0) != 0;
+    }
+
     public static void restart() {
         restart(null);
     }
 
     public static void restart(@Nullable Context context) {
+        final Context appContext = context != null ? context.getApplicationContext() : null;
+        if (appContext != null && !isSetupComplete(appContext)) {
+            Log.d(TAG, "Skipping launcher restart until setup is complete");
+            return;
+        }
         synchronized (sRestartLock) {
             if (sRestartScheduled) {
                 return;
@@ -942,9 +957,8 @@ public final class Utilities {
             sRestartScheduled = true;
         }
 
-        final Context appContext = context != null ? context.getApplicationContext() : null;
         MAIN_EXECUTOR.getHandler().postDelayed(() -> {
-            if (appContext != null) {
+            if (appContext != null && isSetupComplete(appContext)) {
                 try {
                     final Intent relaunchIntent = new Intent(Intent.ACTION_MAIN)
                             .addCategory(Intent.CATEGORY_HOME)
