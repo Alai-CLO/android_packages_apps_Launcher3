@@ -106,13 +106,9 @@ public class PackageUpdatedTask implements ModelUpdateTask {
         }
 
         final HashMap<String, List<LauncherActivityInfo>> activitiesLists = new HashMap<>();
-        boolean needsRestart = false;
         for (String packageName : mPackages) {
             iconCache.updateIconsForPkg(packageName, mUser);
             activitiesLists.put(packageName, appsList.updatePackage(context, packageName, mUser));
-            if (isTargetPackage(packageName)) {
-                needsRestart = true;
-            }
         }
 
         taskController.bindApplicationsIfNeeded();
@@ -238,15 +234,5 @@ public class PackageUpdatedTask implements ModelUpdateTask {
             }
             taskController.bindUpdatedWidgets(dataModel);
         }
-
-        if (needsRestart && Utilities.isSetupComplete(context)) {
-            Toast.makeText(context, R.string.updating_launcher_components, Toast.LENGTH_SHORT).show();
-            Utilities.restart(context);
-        }
-    }
-
-    private boolean isTargetPackage(String packageName) {
-        return packageName.equals(Utilities.GSA_PACKAGE) ||
-            packageName.equals(Utilities.GEMINI_PACKAGE);
     }
 }

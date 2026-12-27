@@ -958,34 +958,6 @@ public final class Utilities {
         }
 
         MAIN_EXECUTOR.getHandler().postDelayed(() -> {
-            if (appContext != null && isSetupComplete(appContext)) {
-                try {
-                    final Intent relaunchIntent = new Intent(Intent.ACTION_MAIN)
-                            .addCategory(Intent.CATEGORY_HOME)
-                            .setPackage(appContext.getPackageName())
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    final Bundle balOptions = ActivityOptions.makeBasic()
-                            .setPendingIntentCreatorBackgroundActivityStartMode(
-                                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS)
-                            .toBundle();
-                    final PendingIntent pendingIntent = PendingIntent.getActivity(
-                            appContext,
-                            0,
-                            relaunchIntent,
-                            PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE,
-                            balOptions);
-                    final AlarmManager alarmManager = appContext.getSystemService(AlarmManager.class);
-                    if (alarmManager != null) {
-                        alarmManager.set(
-                                AlarmManager.ELAPSED_REALTIME,
-                                SystemClock.elapsedRealtime() + 100L,
-                                pendingIntent);
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG, "Failed to schedule launcher relaunch", e);
-                }
-            }
             System.exit(0);
         }, WAIT_BEFORE_RESTART);
     }
