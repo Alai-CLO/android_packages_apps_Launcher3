@@ -117,7 +117,7 @@ public class SpringLoadedState extends LauncherState {
 
     @Override
     protected float getDepthUnchecked(ActivityContext context) {
-        return DEPTH_15_PERCENT;
+        return 0f;
     }
 
     @Override

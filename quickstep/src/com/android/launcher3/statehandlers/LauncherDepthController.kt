@@ -49,9 +49,14 @@ class LauncherDepthController(
         }
         val stateManager = launcher.stateManager
         val targetState = stateManager.targetState ?: stateManager.state
-        // Only blur workspace if the current state wants to blur based on the target state.
+        // Never keep workspace blurred while dragging icons (e.g. from App Drawer onto Home).
+        val isDragging =
+            launcher.dragController?.isDragging == true ||
+                targetState == LauncherState.SPRING_LOADED ||
+                stateManager.state == LauncherState.SPRING_LOADED
         val shouldBlurWorkspace =
-            stateManager.currentStableState.shouldBlurWorkspace(launcher, targetState)
+            !isDragging &&
+                stateManager.currentStableState.shouldBlurWorkspace(launcher, targetState)
 
         val blurEffect =
             if (shouldBlurWorkspace && mCurrentBlur > 0)
