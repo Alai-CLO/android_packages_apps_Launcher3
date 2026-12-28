@@ -5,6 +5,11 @@
 package com.android.launcher3.touch;
 
 import android.content.Context;
+import android.database.ContentObserver;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -14,12 +19,15 @@ import com.android.launcher3.Launcher;
 import com.android.launcher3.LauncherPrefChangeListener;
 import com.android.launcher3.LauncherPrefs;
 import com.android.launcher3.LauncherState;
+import com.android.launcher3.parallelspace.ParallelSpaceAuthActivity;
+import com.android.launcher3.parallelspace.ParallelSpaceManager;
 import com.android.launcher3.util.TouchController;
 
 /**
  * Detects a two-finger pinch-in gesture on the home screen to enter Home screen
- * editing mode ({@link LauncherState#EDIT_MODE}), and pinch-out while in edit
- * mode to return to {@link LauncherState#NORMAL}.
+ * editing mode ({@link LauncherState#EDIT_MODE}), pinch-out while in edit mode
+ * to return to {@link LauncherState#NORMAL} and pinch-out on the home screen to
+ * open Parallel Space when enabled.
  */
 public class PinchToEditModeTouchController implements TouchController {
 
@@ -32,9 +40,11 @@ public class PinchToEditModeTouchController implements TouchController {
     private final float mMinSpanDeltaPx;
     private final String mPrefKey;
     private volatile boolean mPinchEnabled;
+    private volatile boolean mParallelSpaceEnabled;
     private boolean mPrefListenerRegistered;
 
     private final LauncherPrefChangeListener mPrefListener;
+    private final ContentObserver mParallelSpaceObserver;
 
     private boolean mTracking;
     private boolean mTriggered;
@@ -46,9 +56,16 @@ public class PinchToEditModeTouchController implements TouchController {
         mMinSpanDeltaPx = MIN_SPAN_DELTA_DP * launcher.getResources().getDisplayMetrics().density;
         mPrefKey = LauncherPrefs.PINCH_TO_EDIT_HOME.getSharedPrefKey();
         mPinchEnabled = LauncherPrefs.PINCH_TO_EDIT_HOME.get(mAppContext);
+        mParallelSpaceEnabled = ParallelSpaceManager.isEnabled(mAppContext);
         mPrefListener = key -> {
             if (mPrefKey.equals(key)) {
                 mPinchEnabled = LauncherPrefs.PINCH_TO_EDIT_HOME.get(mAppContext);
+            }
+        };
+        mParallelSpaceObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange, Uri uri) {
+                mParallelSpaceEnabled = ParallelSpaceManager.isEnabled(mAppContext);
             }
         };
 
@@ -76,6 +93,14 @@ public class PinchToEditModeTouchController implements TouchController {
             LauncherPrefs.get(mAppContext).addListener(
                     mPrefListener, LauncherPrefs.PINCH_TO_EDIT_HOME);
             mPinchEnabled = LauncherPrefs.PINCH_TO_EDIT_HOME.get(mAppContext);
+            try {
+                mAppContext.getContentResolver().registerContentObserver(
+                        Settings.Secure.getUriFor(ParallelSpaceManager.SETTING_ENABLED),
+                        false,
+                        mParallelSpaceObserver);
+            } catch (Exception ignored) {
+            }
+            mParallelSpaceEnabled = ParallelSpaceManager.isEnabled(mAppContext);
             mPrefListenerRegistered = true;
         }
     }
@@ -84,6 +109,10 @@ public class PinchToEditModeTouchController implements TouchController {
         if (mPrefListenerRegistered) {
             LauncherPrefs.get(mAppContext).removeListener(
                     mPrefListener, LauncherPrefs.PINCH_TO_EDIT_HOME);
+            try {
+                mAppContext.getContentResolver().unregisterContentObserver(mParallelSpaceObserver);
+            } catch (Exception ignored) {
+            }
             mPrefListenerRegistered = false;
         }
     }
@@ -123,15 +152,10 @@ public class PinchToEditModeTouchController implements TouchController {
         }
 
         if (mLauncher.isInState(LauncherState.NORMAL)) {
-            if (span < mStartSpan * PINCH_IN_RATIO && (mStartSpan - span) >= mMinSpanDeltaPx) {
-                mTriggered = true;
-                mLauncher.getWorkspace().performHapticFeedback(
-                        HapticFeedbackConstants.LONG_PRESS,
-                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
-                mLauncher.getStateManager().goToState(LauncherState.EDIT_MODE);
+            if (handleNormalPinch(span)) {
                 return true;
             }
-        } else if (mLauncher.isInState(LauncherState.EDIT_MODE)) {
+        } else if (mLauncher.isInState(LauncherState.EDIT_MODE) && mPinchEnabled) {
             if (span > mStartSpan * PINCH_OUT_RATIO && (span - mStartSpan) >= mMinSpanDeltaPx) {
                 mTriggered = true;
                 mLauncher.getWorkspace().performHapticFeedback(
@@ -156,15 +180,9 @@ public class PinchToEditModeTouchController implements TouchController {
         if (ev.getPointerCount() == 2 && canHandlePinch() && mTracking && !mTriggered) {
             final float span = computeSpan(ev);
             if (mStartSpan > 0f) {
-                if (mLauncher.isInState(LauncherState.NORMAL)
-                        && span < mStartSpan * PINCH_IN_RATIO
-                        && (mStartSpan - span) >= mMinSpanDeltaPx) {
-                    mTriggered = true;
-                    mLauncher.getWorkspace().performHapticFeedback(
-                            HapticFeedbackConstants.LONG_PRESS,
-                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
-                    mLauncher.getStateManager().goToState(LauncherState.EDIT_MODE);
-                } else if (mLauncher.isInState(LauncherState.EDIT_MODE)
+                if (mLauncher.isInState(LauncherState.NORMAL)) {
+                    handleNormalPinch(span);
+                } else if (mLauncher.isInState(LauncherState.EDIT_MODE) && mPinchEnabled
                         && span > mStartSpan * PINCH_OUT_RATIO
                         && (span - mStartSpan) >= mMinSpanDeltaPx) {
                     mTriggered = true;
@@ -178,8 +196,32 @@ public class PinchToEditModeTouchController implements TouchController {
         return mTracking || mTriggered;
     }
 
+    private boolean handleNormalPinch(float span) {
+        if (mPinchEnabled
+                && span < mStartSpan * PINCH_IN_RATIO
+                && (mStartSpan - span) >= mMinSpanDeltaPx) {
+            mTriggered = true;
+            mLauncher.getWorkspace().performHapticFeedback(
+                    HapticFeedbackConstants.LONG_PRESS,
+                    HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+            mLauncher.getStateManager().goToState(LauncherState.EDIT_MODE);
+            return true;
+        }
+        if (mParallelSpaceEnabled
+                && span > mStartSpan * PINCH_OUT_RATIO
+                && (span - mStartSpan) >= mMinSpanDeltaPx) {
+            mTriggered = true;
+            mLauncher.getWorkspace().performHapticFeedback(
+                    HapticFeedbackConstants.LONG_PRESS,
+                    HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+            ParallelSpaceAuthActivity.launch(mLauncher, ParallelSpaceAuthActivity.ACTION_OPEN_SPACE);
+            return true;
+        }
+        return false;
+    }
+
     private boolean canHandlePinch() {
-        if (!mPinchEnabled) {
+        if (!mPinchEnabled && !mParallelSpaceEnabled) {
             return false;
         }
         if (AbstractFloatingView.getTopOpenView(mLauncher) != null) {
