@@ -156,13 +156,19 @@ public class MemInfoView extends TextView implements Insettable {
         return mAlpha.get(alphaType).getValue();
     }
 
+    private static final float FIXED_BOTTOM_MARGIN_DP = 24f;
+
     public void updateVerticalMargin(NavigationMode mode) {
         if (mDp == null) {
             return;
         }
 
         LayoutParams lp = (LayoutParams) getLayoutParams();
-        int bottomMargin = mDp.getOverviewActionsClaimedSpaceBelow();
+        int fixedMarginPx = Math.round(
+                FIXED_BOTTOM_MARGIN_DP * getResources().getDisplayMetrics().density);
+        int bottomMargin = (mode == NavigationMode.THREE_BUTTONS)
+                ? Math.max(mDp.getOverviewActionsClaimedSpaceBelow(), fixedMarginPx)
+                : fixedMarginPx;
 
         lp.setMargins(lp.leftMargin, lp.topMargin, lp.rightMargin, bottomMargin);
         lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
