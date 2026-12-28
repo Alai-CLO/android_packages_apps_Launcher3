@@ -160,7 +160,7 @@ object ParallelSpaceManager {
     fun isProfileLocked(context: Context): Boolean {
         val um = context.getSystemService(UserManager::class.java) ?: return true
         val handle = getProfileUser(context) ?: return true
-        return um.isQuietModeEnabled(handle)
+        return !um.isUserRunning(handle) || um.isQuietModeEnabled(handle)
     }
 
     /**
@@ -224,48 +224,49 @@ object ParallelSpaceManager {
         val um = context.getSystemService(UserManager::class.java) ?: return null
         val am = context.getSystemService(ActivityManager::class.java)
 
+        if (!um.isUserRunning(handle)) {
+            try {
+                am?.startProfile(handle)
+            } catch (e: Exception) {
+                Log.w(TAG, "startProfile failed", e)
+            }
+        }
+
+        // Private Space (USER_TYPE_PROFILE_PRIVATE) forbids QUIET_MODE_DISABLE_DONT_ASK_CREDENTIAL
+        // in UserManagerService. If an older build left FLAG_QUIET_MODE set, fall back to flags=0.
         if (um.isQuietModeEnabled(handle)) {
             val requested = try {
-                um.requestQuietModeEnabled(
-                    false,
-                    handle,
-                    UserManager.QUIET_MODE_DISABLE_DONT_ASK_CREDENTIAL,
-                )
+                um.requestQuietModeEnabled(false, handle, 0)
             } catch (e: Exception) {
                 Log.e(TAG, "requestQuietModeEnabled(false) failed", e)
                 false
             }
             if (!requested) {
-                Log.w(TAG, "Quiet mode disable returned false; attempting startProfile")
+                Log.w(TAG, "Quiet mode disable returned false for $handle (running=${um.isUserRunning(handle)})")
             }
         }
 
-        try {
-            if (!um.isUserRunning(handle)) {
-                am?.startProfile(handle)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "startProfile retry failed", e)
-        }
-
-        // Wait briefly for user unlock / CE mount readiness after cold quiet-mode wake.
+        // Wait briefly for user unlock / CE mount readiness after cold start.
         val deadline = System.currentTimeMillis() + 3500L
-        while (um.isQuietModeEnabled(handle) && System.currentTimeMillis() < deadline) {
+        while (!um.isUserRunning(handle) && System.currentTimeMillis() < deadline) {
             try {
                 Thread.sleep(80L)
             } catch (_: InterruptedException) {
                 break
             }
         }
-        return if (!um.isQuietModeEnabled(handle)) handle else null
+        return if (um.isUserRunning(handle)) handle else null
     }
 
     fun lockProfile(context: Context): Boolean {
         val um = context.getSystemService(UserManager::class.java) ?: return false
+        val am = context.getSystemService(ActivityManager::class.java) ?: return false
         val handle = getProfileUser(context) ?: return false
         return try {
-            if (um.isUserRunning(handle) && !um.isQuietModeEnabled(handle)) {
-                um.requestQuietModeEnabled(true, handle)
+            // Stop the profile without setting FLAG_QUIET_MODE so our biometric/secondary password
+            // gate can cleanly restart it via startProfile() without a second AOSP prompt.
+            if (um.isUserRunning(handle)) {
+                am.stopProfile(handle)
             } else {
                 true
             }
