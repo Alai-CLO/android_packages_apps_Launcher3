@@ -10,9 +10,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -21,8 +25,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -35,13 +38,14 @@ import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.android.launcher3.R
-import java.util.concurrent.Executors
 
 /**
- * Isolated Parallel Space home screen styled after MagicOS Parallel Space.
- * Shares the main home screen wallpaper (`windowShowWallpaper="true"`) and
- * provides app cloning plus bidirectional file transfer.
+ * Isolated Parallel Space home screen using solid Slate Blue surfaces (no blur),
+ * FLAG_SECURE protection, compact Option B transfer pills (Files in / Files out),
+ * and app-scoped I/O execution.
  */
 class ParallelSpaceActivity : Activity() {
 
@@ -50,7 +54,6 @@ class ParallelSpaceActivity : Activity() {
         private const val GRID_COLUMNS = 5
     }
 
-    private val bgExecutor = Executors.newSingleThreadExecutor()
     private var destroyed = false
     private var exiting = false
     private val backInvokedCallback = OnBackInvokedCallback {
@@ -74,7 +77,8 @@ class ParallelSpaceActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (ParallelSpaceManager.getProfileUser(this) == null ||
+        if (!ParallelSpaceManager.isEnabled(this) ||
+            ParallelSpaceManager.getProfileUser(this) == null ||
             ParallelSpaceManager.isProfileLocked(this)
         ) {
             ParallelSpaceAuthActivity.launch(this)
@@ -82,6 +86,7 @@ class ParallelSpaceActivity : Activity() {
             return
         }
 
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setDecorFitsSystemWindows(false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -103,7 +108,8 @@ class ParallelSpaceActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!exiting) {
-            if (ParallelSpaceManager.getProfileUser(this) == null ||
+            if (!ParallelSpaceManager.isEnabled(this) ||
+                ParallelSpaceManager.getProfileUser(this) == null ||
                 ParallelSpaceManager.isProfileLocked(this)
             ) {
                 finish()
@@ -123,7 +129,6 @@ class ParallelSpaceActivity : Activity() {
             unregisterReceiver(screenOffReceiver)
         } catch (_: Exception) {
         }
-        bgExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -135,8 +140,10 @@ class ParallelSpaceActivity : Activity() {
     private fun exitAndMaybeLock() {
         if (exiting) return
         exiting = true
-        if (ParallelSpaceManager.isLockOnExitEnabled(this)) {
-            bgExecutor.execute { ParallelSpaceManager.lockProfile(applicationContext) }
+        val appCtx = applicationContext
+        if (ParallelSpaceManager.isLockOnExitEnabled(appCtx)) {
+            // App-scoped executor guarantees stopProfile() finishes even after finish() / onDestroy().
+            ParallelSpaceManager.ioExecutor.execute { ParallelSpaceManager.lockProfile(appCtx) }
         }
         overrideActivityTransition(
             OVERRIDE_TRANSITION_CLOSE,
@@ -146,15 +153,31 @@ class ParallelSpaceActivity : Activity() {
         finish()
     }
 
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun dialogPrimaryText(): Int = if (isNightMode()) 0xFFECECF1.toInt() else 0xFF1C1B22.toInt()
+    private fun dialogSecondaryText(): Int = if (isNightMode()) 0xFF9E9EAE.toInt() else 0xFF5A5968.toInt()
+    private fun dialogInputBg(): Int = if (isNightMode()) 0xFF252932.toInt() else 0xFFEAEFF7.toInt()
+    private fun dialogInputStroke(): Int = if (isNightMode()) 0x22FFFFFF else 0x22000000
+
+    private fun rippleDrawable(baseColor: Int, strokeColor: Int, radiusDp: Int): RippleDrawable {
+        val shape = GradientDrawable().apply {
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(baseColor)
+            if (strokeColor != 0) setStroke(dp(1), strokeColor)
+        }
+        return RippleDrawable(ColorStateList.valueOf(0x28FFFFFF), shape, shape)
+    }
+
     private fun buildRootView(): View {
         val root = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    0x5E000000,
-                    0x44000000,
-                    0x80000000.toInt(),
-                    0xC4000000.toInt(),
+                    0xD811151E.toInt(),
+                    0xCC111317.toInt(),
+                    0xE60E1015.toInt(),
                 ),
             )
         }
@@ -172,10 +195,10 @@ class ParallelSpaceActivity : Activity() {
         content.addView(buildHeaderBar(), matchWrap())
 
         // Large centered clock + date
-        content.addView(buildClockBlock(), matchWrapMarginTop(26))
+        content.addView(buildClockBlock(), matchWrapMarginTop(24))
 
-        // Side-by-side glassmorphic transfer cards
-        content.addView(buildTransferRow(), matchWrapMarginTop(28))
+        // Option B: compact single-line horizontal pills below the clock (Files in | Files out)
+        content.addView(buildTransferRow(), matchWrapMarginTop(20))
 
         // Scrollable 5-column cloned apps grid + trailing "+ Add app"
         val scroll = ScrollView(this).apply {
@@ -204,7 +227,12 @@ class ParallelSpaceActivity : Activity() {
         dockLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(10), dp(8), dp(6))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(0xFF181D26.toInt())
+                setStroke(dp(1), 0x18FFFFFF)
+            }
         }
         content.addView(dockLayout, matchWrapMarginTop(8))
 
@@ -225,15 +253,15 @@ class ParallelSpaceActivity : Activity() {
 
             val shield = ImageView(this@ParallelSpaceActivity).apply {
                 setImageResource(R.drawable.ic_parallel_space_shield)
+                setColorFilter(0xFFB1C8F0.toInt())
             }
             addView(shield, LinearLayout.LayoutParams(dp(22), dp(22)))
 
             val title = TextView(this@ParallelSpaceActivity).apply {
                 text = getString(R.string.parallel_space_title)
-                setTextColor(Color.WHITE)
+                setTextColor(0xFFECECF1.toInt())
                 textSize = 20f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setShadowLayer(8f, 0f, 2f, 0x80000000.toInt())
             }
             addView(
                 title,
@@ -246,14 +274,10 @@ class ParallelSpaceActivity : Activity() {
                 setImageResource(R.drawable.ic_parallel_space_power)
                 contentDescription = getString(R.string.parallel_space_exit)
                 setPadding(dp(9), dp(9), dp(9), dp(9))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0x28FFFFFF)
-                    setStroke(dp(1), 0x33FFFFFF)
-                }
+                background = rippleDrawable(0xFF232833.toInt(), 0x20FFFFFF, 22)
                 setOnClickListener { exitAndMaybeLock() }
             }
-            addView(exitBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(exitBtn, LinearLayout.LayoutParams(dp(42), dp(42)))
         }
     }
 
@@ -265,11 +289,10 @@ class ParallelSpaceActivity : Activity() {
             val clock = TextClock(this@ParallelSpaceActivity).apply {
                 format12Hour = "HH:mm"
                 format24Hour = "HH:mm"
-                textSize = 62f
-                setTextColor(0xF5FFFFFF.toInt())
+                textSize = 60f
+                setTextColor(0xFFECECF1.toInt())
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
                 letterSpacing = -0.02f
-                setShadowLayer(12f, 0f, 3f, 0x80000000.toInt())
                 includeFontPadding = false
             }
             addView(clock)
@@ -277,10 +300,9 @@ class ParallelSpaceActivity : Activity() {
             val date = TextClock(this@ParallelSpaceActivity).apply {
                 format12Hour = "EEE d MMM"
                 format24Hour = "EEE d MMM"
-                textSize = 15f
-                setTextColor(0xD6FFFFFF.toInt())
+                textSize = 14.5f
+                setTextColor(0xFF9E9EAE.toInt())
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setShadowLayer(8f, 0f, 2f, 0x80000000.toInt())
             }
             addView(
                 date,
@@ -292,75 +314,84 @@ class ParallelSpaceActivity : Activity() {
         }
     }
 
+    /** Option B: slim single-line horizontal pills below the clock with opposing directional icons. */
     private fun buildTransferRow(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(
-                buildTransferCard(
-                    label = getString(R.string.parallel_space_move_out),
-                    iconRes = R.drawable.ic_parallel_space_move_out,
-                    onClick = ::openMoveFilesOutPicker,
-                ),
-                LinearLayout.LayoutParams(0, dp(76), 1f),
-            )
-            addView(View(this@ParallelSpaceActivity), LinearLayout.LayoutParams(dp(12), 1))
-            addView(
-                buildTransferCard(
+                buildTransferPill(
                     label = getString(R.string.parallel_space_move_in),
                     iconRes = R.drawable.ic_parallel_space_move_in,
+                    accent = true,
                     onClick = ::launchMoveFilesInPicker,
                 ),
-                LinearLayout.LayoutParams(0, dp(76), 1f),
+                LinearLayout.LayoutParams(0, dp(46), 1f),
+            )
+            addView(View(this@ParallelSpaceActivity), LinearLayout.LayoutParams(dp(10), 1))
+            addView(
+                buildTransferPill(
+                    label = getString(R.string.parallel_space_move_out),
+                    iconRes = R.drawable.ic_parallel_space_move_out,
+                    accent = false,
+                    onClick = ::openMoveFilesOutPicker,
+                ),
+                LinearLayout.LayoutParams(0, dp(46), 1f),
             )
         }
     }
 
-    private fun buildTransferCard(label: String, iconRes: Int, onClick: () -> Unit): LinearLayout {
+    private fun buildTransferPill(
+        label: String,
+        iconRes: Int,
+        accent: Boolean,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val bg = if (accent) 0xFF22324A.toInt() else 0xFF1B1E26.toInt()
+        val stroke = if (accent) 0x38B1C8F0 else 0x1EFFFFFF
+        val fg = if (accent) 0xFFD4E3FC.toInt() else 0xFFECECF1.toInt()
+
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(14), dp(12))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0x36FFFFFF, 0x1EFFFFFF),
-            ).apply {
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), 0x3AFFFFFF)
-            }
+            gravity = Gravity.CENTER
+            setPadding(dp(16), 0, dp(16), 0)
+            background = rippleDrawable(bg, stroke, 23)
             isClickable = true
             isFocusable = true
+            contentDescription = label
             setOnClickListener {
                 animatePress(this)
                 onClick()
             }
 
+            val icon = ImageView(this@ParallelSpaceActivity).apply {
+                setImageResource(iconRes)
+                setColorFilter(fg)
+            }
+            addView(icon, LinearLayout.LayoutParams(dp(18), dp(18)))
+
             val text = TextView(this@ParallelSpaceActivity).apply {
-                text = label
-                setTextColor(0xF2FFFFFF.toInt())
-                textSize = 14f
-                lineSpacingMultiplier(1.08f)
+                this.text = label
+                setTextColor(fg)
+                textSize = 13.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }
             addView(
                 text,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(8) },
             )
-
-            val icon = ImageView(this@ParallelSpaceActivity).apply {
-                setImageResource(iconRes)
-            }
-            addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)))
         }
     }
 
-    private fun TextView.lineSpacingMultiplier(mult: Float) {
-        setLineSpacing(0f, mult)
-    }
-
     private fun reloadApps() {
-        bgExecutor.execute {
-            val apps = ParallelSpaceManager.listSpaceApps(applicationContext)
-            val dock = ParallelSpaceManager.resolveDockApps(applicationContext, apps)
+        val appCtx = applicationContext
+        ParallelSpaceManager.ioExecutor.execute {
+            val apps = ParallelSpaceManager.listSpaceApps(appCtx)
+            val dock = ParallelSpaceManager.resolveDockApps(appCtx, apps)
             val dockSet = dock.map { it.packageName }.toSet()
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
@@ -384,13 +415,23 @@ class ParallelSpaceActivity : Activity() {
             gridLayout.addView(buildAppCell(app, showLabel = true), gridCellParams(cellIndex++))
         }
         gridLayout.addView(buildAddAppCell(), gridCellParams(cellIndex))
+        // Keep column weights balanced even when the only row has fewer than 5 items.
+        while (cellIndex < GRID_COLUMNS - 1) {
+            cellIndex++
+            gridLayout.addView(View(this), gridCellParams(cellIndex))
+        }
 
         dockLayout.removeAllViews()
-        dock.forEach { app ->
-            dockLayout.addView(
-                buildAppCell(app, showLabel = false),
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-            )
+        if (dock.isEmpty()) {
+            dockLayout.visibility = View.GONE
+        } else {
+            dockLayout.visibility = View.VISIBLE
+            dock.forEach { app ->
+                dockLayout.addView(
+                    buildAppCell(app, showLabel = false),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                )
+            }
         }
     }
 
@@ -414,7 +455,8 @@ class ParallelSpaceActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rippleDrawable(Color.TRANSPARENT, 0, 14)
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -430,17 +472,16 @@ class ParallelSpaceActivity : Activity() {
                 setImageDrawable(app.icon)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
+            addView(icon, LinearLayout.LayoutParams(dp(50), dp(50)))
 
             if (showLabel) {
                 val label = TextView(this@ParallelSpaceActivity).apply {
                     text = app.label
-                    setTextColor(0xF0FFFFFF.toInt())
+                    setTextColor(0xFFECECF1.toInt())
                     textSize = 11.5f
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER_HORIZONTAL
-                    setShadowLayer(6f, 0f, 1.5f, 0x99000000.toInt())
                 }
                 addView(
                     label,
@@ -457,7 +498,8 @@ class ParallelSpaceActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rippleDrawable(Color.TRANSPARENT, 0, 14)
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -467,23 +509,23 @@ class ParallelSpaceActivity : Activity() {
 
             val plus = ImageView(this@ParallelSpaceActivity).apply {
                 setImageResource(R.drawable.ic_parallel_space_add)
-                setPadding(dp(14), dp(14), dp(14), dp(14))
+                setColorFilter(0xFFB1C8F0.toInt())
+                setPadding(dp(13), dp(13), dp(13), dp(13))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(0x2BFFFFFF)
-                    setStroke(dp(1), 0x42FFFFFF)
+                    setColor(0xFF1F2838.toInt())
+                    setStroke(dp(1), 0x35B1C8F0)
                 }
             }
-            addView(plus, LinearLayout.LayoutParams(dp(52), dp(52)))
+            addView(plus, LinearLayout.LayoutParams(dp(50), dp(50)))
 
             val label = TextView(this@ParallelSpaceActivity).apply {
                 text = getString(R.string.parallel_space_add_app)
-                setTextColor(0xF0FFFFFF.toInt())
+                setTextColor(0xFFECECF1.toInt())
                 textSize = 11.5f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER_HORIZONTAL
-                setShadowLayer(6f, 0f, 1.5f, 0x99000000.toInt())
             }
             addView(
                 label,
@@ -508,8 +550,15 @@ class ParallelSpaceActivity : Activity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> {
-                        if (inDock) ParallelSpaceManager.unpinFromDock(this, app.packageName)
-                        else ParallelSpaceManager.pinToDock(this, app.packageName)
+                        if (inDock) {
+                            ParallelSpaceManager.unpinFromDock(this, app.packageName)
+                        } else {
+                            ParallelSpaceManager.pinToDock(
+                                this,
+                                app.packageName,
+                                validPackages = spaceApps.map { it.packageName }.toSet(),
+                            )
+                        }
                         reloadApps()
                     }
                     1 -> ParallelSpaceManager.openAppInfo(this, app)
@@ -521,8 +570,9 @@ class ParallelSpaceActivity : Activity() {
 
     private fun openAddAppPicker() {
         val existing = spaceApps.map { it.packageName }.toSet()
-        bgExecutor.execute {
-            val candidates = ParallelSpaceManager.listCloneableApps(applicationContext, existing)
+        val appCtx = applicationContext
+        ParallelSpaceManager.ioExecutor.execute {
+            val candidates = ParallelSpaceManager.listCloneableApps(appCtx, existing)
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 if (candidates.isEmpty()) {
@@ -539,29 +589,42 @@ class ParallelSpaceActivity : Activity() {
     }
 
     private fun showClonePickerDialog(allCandidates: List<ParallelSpaceManager.SpaceApp>) {
+        val primaryText = dialogPrimaryText()
+        val secondaryText = dialogSecondaryText()
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(14), dp(18), dp(8))
         }
         val search = EditText(this).apply {
             hint = getString(R.string.parallel_space_search_apps)
-            setTextColor(Color.WHITE)
-            setHintTextColor(0x88FFFFFF.toInt())
+            setTextColor(primaryText)
+            setHintTextColor(secondaryText)
             isSingleLine = true
             setPadding(dp(14), dp(10), dp(14), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(0x1FFFFFFF)
-                setStroke(dp(1), 0x30FFFFFF)
+                setColor(dialogInputBg())
+                setStroke(dp(1), dialogInputStroke())
             }
         }
         container.addView(search, matchWrap())
 
-        val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = true
+        val emptyText = TextView(this).apply {
+            text = getString(R.string.parallel_space_no_matches)
+            setTextColor(secondaryText)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(24), 0, dp(24))
+            visibility = View.GONE
         }
+
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = true }
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val listLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(listLayout, matchWrap())
+        inner.addView(emptyText, matchWrap())
+        inner.addView(listLayout, matchWrap())
+        scroll.addView(inner, matchWrap())
         container.addView(
             scroll,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(360)).apply {
@@ -582,6 +645,11 @@ class ParallelSpaceActivity : Activity() {
             else allCandidates.filter {
                 it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
             }
+            if (filtered.isEmpty()) {
+                emptyText.visibility = View.VISIBLE
+                return
+            }
+            emptyText.visibility = View.GONE
             filtered.forEach { app ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -602,14 +670,14 @@ class ParallelSpaceActivity : Activity() {
                     }
                     meta.addView(TextView(this@ParallelSpaceActivity).apply {
                         text = app.label
-                        setTextColor(Color.WHITE)
+                        setTextColor(primaryText)
                         textSize = 15f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                     })
                     meta.addView(TextView(this@ParallelSpaceActivity).apply {
                         text = app.packageName
-                        setTextColor(0x99FFFFFF.toInt())
+                        setTextColor(secondaryText)
                         textSize = 11.5f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
@@ -623,13 +691,13 @@ class ParallelSpaceActivity : Activity() {
 
                     val addPill = TextView(this@ParallelSpaceActivity).apply {
                         text = getString(R.string.parallel_space_add_app)
-                        setTextColor(0xFF0C1018.toInt())
+                        setTextColor(0xFF10243F.toInt())
                         textSize = 12.5f
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         setPadding(dp(12), dp(6), dp(12), dp(6))
                         background = GradientDrawable().apply {
                             cornerRadius = dp(14).toFloat()
-                            setColor(0xEBFFFFFF.toInt())
+                            setColor(0xFFB1C8F0.toInt())
                         }
                     }
                     addView(addPill)
@@ -650,22 +718,21 @@ class ParallelSpaceActivity : Activity() {
     }
 
     private fun cloneSelectedApp(app: ParallelSpaceManager.SpaceApp) {
-        val progressDialog = buildProgressDialog(getString(R.string.parallel_space_cloning, app.label))
+        val (progressDialog, _) = buildProgressDialog(getString(R.string.parallel_space_cloning, app.label))
         progressDialog.show()
-        bgExecutor.execute {
-            val ok = ParallelSpaceManager.cloneApp(applicationContext, app.packageName)
+        val appCtx = applicationContext
+        ParallelSpaceManager.ioExecutor.execute {
+            val result = ParallelSpaceManager.cloneApp(appCtx, app.packageName)
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 progressDialog.dismiss()
-                Toast.makeText(
-                    this,
-                    getString(
-                        if (ok) R.string.parallel_space_cloned else R.string.parallel_space_clone_failed,
-                        app.label,
-                    ),
-                    Toast.LENGTH_SHORT,
-                ).show()
-                if (ok) reloadApps()
+                val msg = when (result) {
+                    PackageManager.INSTALL_SUCCEEDED -> getString(R.string.parallel_space_cloned, app.label)
+                    PackageManager.INSTALL_FAILED_USER_RESTRICTED -> getString(R.string.parallel_space_clone_restricted)
+                    else -> getString(R.string.parallel_space_clone_failed, app.label)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                if (result == PackageManager.INSTALL_SUCCEEDED) reloadApps()
             }
         }
     }
@@ -680,7 +747,7 @@ class ParallelSpaceActivity : Activity() {
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQ_PICK_FILES_IN)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Toast.makeText(this, R.string.parallel_space_transfer_none, Toast.LENGTH_SHORT).show()
         }
     }
@@ -704,12 +771,29 @@ class ParallelSpaceActivity : Activity() {
     private fun openMoveFilesOutPicker() {
         val handle = ParallelSpaceManager.getProfileUser(this) ?: return
         var activeFilter = ParallelSpaceFileTransfer.Filter.ALL
+        var activeQuery = ""
         val selected = linkedSetOf<Uri>()
+        val primaryText = dialogPrimaryText()
+        val secondaryText = dialogSecondaryText()
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(10), dp(16), dp(6))
         }
+
+        val search = EditText(this).apply {
+            hint = getString(R.string.parallel_space_search_files)
+            setTextColor(primaryText)
+            setHintTextColor(secondaryText)
+            isSingleLine = true
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(dialogInputBg())
+                setStroke(dp(1), dialogInputStroke())
+            }
+        }
+        container.addView(search, matchWrap())
 
         val chipsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -717,7 +801,7 @@ class ParallelSpaceActivity : Activity() {
         }
         val listLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val statusText = TextView(this).apply {
-            setTextColor(0xB8FFFFFF.toInt())
+            setTextColor(secondaryText)
             textSize = 13f
             gravity = Gravity.CENTER
             setPadding(0, dp(24), 0, dp(24))
@@ -730,10 +814,10 @@ class ParallelSpaceActivity : Activity() {
         inner.addView(listLayout, matchWrap())
         scroll.addView(inner, matchWrap())
 
-        container.addView(chipsRow, matchWrap())
+        container.addView(chipsRow, matchWrapMarginTop(10))
         container.addView(
             scroll,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(340)).apply {
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)).apply {
                 topMargin = dp(10)
             },
         )
@@ -750,14 +834,19 @@ class ParallelSpaceActivity : Activity() {
             listLayout.removeAllViews()
             statusText.text = getString(R.string.parallel_space_preparing)
             statusText.visibility = View.VISIBLE
-            bgExecutor.execute {
+            val appCtx = applicationContext
+            val filterSnapshot = activeFilter
+            val querySnapshot = activeQuery
+            ParallelSpaceManager.ioExecutor.execute {
                 val files = ParallelSpaceFileTransfer.listProfileFiles(
-                    applicationContext,
+                    appCtx,
                     handle,
-                    activeFilter,
+                    filterSnapshot,
+                    querySnapshot,
                 )
                 runOnUiThread {
                     if (destroyed || !dialog.isShowing) return@runOnUiThread
+                    if (filterSnapshot != activeFilter || querySnapshot != activeQuery) return@runOnUiThread
                     listLayout.removeAllViews()
                     if (files.isEmpty()) {
                         statusText.text = getString(R.string.parallel_space_no_files)
@@ -780,14 +869,14 @@ class ParallelSpaceActivity : Activity() {
                         val meta = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                         meta.addView(TextView(this).apply {
                             text = file.displayName
-                            setTextColor(Color.WHITE)
+                            setTextColor(primaryText)
                             textSize = 14f
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
                         })
                         meta.addView(TextView(this).apply {
                             text = "${ParallelSpaceFileTransfer.formatSize(file.sizeBytes)} · ${file.relativePath}"
-                            setTextColor(0x99FFFFFF.toInt())
+                            setTextColor(secondaryText)
                             textSize = 11.5f
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
@@ -806,14 +895,23 @@ class ParallelSpaceActivity : Activity() {
             }
         }
 
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                activeQuery = s?.toString().orEmpty()
+                if (dialog.isShowing) refreshFiles()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
         val chipButtons = mutableListOf<Pair<ParallelSpaceFileTransfer.Filter, Button>>()
         fun styleChips() {
             chipButtons.forEach { (f, b) ->
                 val active = f == activeFilter
-                b.setTextColor(if (active) 0xFF0C1018.toInt() else Color.WHITE)
+                b.setTextColor(if (active) 0xFF10243F.toInt() else primaryText)
                 b.background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
-                    setColor(if (active) 0xF0FFFFFF.toInt() else 0x22FFFFFF)
+                    setColor(if (active) 0xFFB1C8F0.toInt() else dialogInputBg())
                 }
             }
         }
@@ -875,23 +973,23 @@ class ParallelSpaceActivity : Activity() {
 
     private fun executeTransfer(uris: List<Uri>, toProfile: Boolean, keepOriginal: Boolean) {
         val handle = ParallelSpaceManager.getProfileUser(this) ?: return
-        val progressDialog = buildProgressDialog(getString(R.string.parallel_space_transfer_in_progress))
+        val (progressDialog, progressLabel) = buildProgressDialog(
+            getString(R.string.parallel_space_transfer_in_progress)
+        )
         progressDialog.show()
-        bgExecutor.execute {
+        val appCtx = applicationContext
+        val onProgress: (Int, Int) -> Unit = { done, total ->
+            runOnUiThread {
+                if (!destroyed && progressDialog.isShowing) {
+                    progressLabel.text = getString(R.string.parallel_space_transfer_progress, done, total)
+                }
+            }
+        }
+        ParallelSpaceManager.ioExecutor.execute {
             val result = if (toProfile) {
-                ParallelSpaceFileTransfer.transferToProfile(
-                    applicationContext,
-                    handle,
-                    uris,
-                    keepOriginal,
-                )
+                ParallelSpaceFileTransfer.transferToProfile(appCtx, handle, uris, keepOriginal, onProgress)
             } else {
-                ParallelSpaceFileTransfer.transferFromProfile(
-                    applicationContext,
-                    handle,
-                    uris,
-                    keepOriginal,
-                )
+                ParallelSpaceFileTransfer.transferFromProfile(appCtx, handle, uris, keepOriginal, onProgress)
             }
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
@@ -906,32 +1004,34 @@ class ParallelSpaceActivity : Activity() {
         }
     }
 
-    private fun buildProgressDialog(message: String): AlertDialog {
+    private fun buildProgressDialog(message: String): Pair<AlertDialog, TextView> {
+        val label = TextView(this).apply {
+            text = message
+            setTextColor(dialogPrimaryText())
+            textSize = 15f
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(22), dp(20), dp(22), dp(20))
             addView(ProgressBar(this@ParallelSpaceActivity), LinearLayout.LayoutParams(dp(28), dp(28)))
             addView(
-                TextView(this@ParallelSpaceActivity).apply {
-                    text = message
-                    setTextColor(Color.WHITE)
-                    textSize = 15f
-                },
+                label,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply { marginStart = dp(16) },
             )
         }
-        return AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setView(row)
             .setCancelable(false)
             .create()
+        return dialog to label
     }
 
     private fun animatePress(view: View) {
-        view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(70L).withEndAction {
+        view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(70L).withEndAction {
             view.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
         }.start()
     }

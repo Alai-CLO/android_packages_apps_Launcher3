@@ -6,8 +6,8 @@ package com.android.launcher3.parallelspace
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.AppGlobals
 import android.app.ActivityOptions
+import android.app.AppGlobals
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -26,13 +26,15 @@ import android.util.Base64
 import android.util.Log
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
  * Manages the Parallel Space profile (backed by Android's native
  * [UserManager.USER_TYPE_PROFILE_PRIVATE]), secondary password authentication,
- * app cloning and dock state.
+ * app cloning, and dock state.
  */
 object ParallelSpaceManager {
 
@@ -46,11 +48,22 @@ object ParallelSpaceManager {
     private const val PREFS_NAME = "parallel_space_prefs"
     private const val KEY_PWD_SALT = "pwd_salt"
     private const val KEY_PWD_HASH = "pwd_hash"
+    private const val KEY_FAILED_ATTEMPTS = "pwd_failed_attempts"
+    private const val KEY_LOCKOUT_UNTIL = "pwd_lockout_until"
     private const val KEY_DOCK_PKGS = "dock_packages"
     private const val PBKDF2_ITERATIONS = 120_000
     private const val PBKDF2_KEY_BITS = 256
     private const val MAX_DOCK_APPS = 4
+    private const val MAX_FREE_ATTEMPTS = 5
     private const val PROFILE_NAME = "Parallel Space"
+
+    /**
+     * Application-scoped executor so critical profile lock/unlock/delete and
+     * file transfer operations cannot be cancelled by Activity onDestroy().
+     */
+    val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ParallelSpaceIO").apply { isDaemon = true }
+    }
 
     private val EXCLUDED_FROM_CLONE = setOf(
         "com.android.launcher3",
@@ -83,11 +96,19 @@ object ParallelSpaceManager {
     }
 
     fun isBiometricEnabled(context: Context): Boolean {
-        return Settings.Secure.getInt(context.contentResolver, SETTING_BIOMETRIC, 1) == 1
+        return try {
+            Settings.Secure.getInt(context.contentResolver, SETTING_BIOMETRIC, 1) == 1
+        } catch (_: Exception) {
+            true
+        }
     }
 
     fun isLockOnExitEnabled(context: Context): Boolean {
-        return Settings.Secure.getInt(context.contentResolver, SETTING_LOCK_ON_EXIT, 1) == 1
+        return try {
+            Settings.Secure.getInt(context.contentResolver, SETTING_LOCK_ON_EXIT, 1) == 1
+        } catch (_: Exception) {
+            true
+        }
     }
 
     private fun prefs(context: Context) =
@@ -95,8 +116,53 @@ object ParallelSpaceManager {
 
     fun hasPassword(context: Context): Boolean {
         val p = prefs(context)
-        return !p.getString(KEY_PWD_SALT, null).isNullOrEmpty() &&
+        val exists = !p.getString(KEY_PWD_SALT, null).isNullOrEmpty() &&
             !p.getString(KEY_PWD_HASH, null).isNullOrEmpty()
+        mirrorPasswordFlag(context, exists)
+        return exists
+    }
+
+    private fun mirrorPasswordFlag(context: Context, exists: Boolean) {
+        try {
+            val expected = if (exists) 1 else 0
+            val current = Settings.Secure.getInt(context.contentResolver, SETTING_HAS_PASSWORD, -1)
+            if (current != expected) {
+                Settings.Secure.putInt(context.contentResolver, SETTING_HAS_PASSWORD, expected)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to mirror password status flag", e)
+        }
+    }
+
+    fun getLockoutRemainingMs(context: Context): Long {
+        val until = prefs(context).getLong(KEY_LOCKOUT_UNTIL, 0L)
+        val remaining = until - System.currentTimeMillis()
+        return if (remaining > 0L) remaining else 0L
+    }
+
+    fun clearFailedAttempts(context: Context) {
+        prefs(context).edit()
+            .putInt(KEY_FAILED_ATTEMPTS, 0)
+            .putLong(KEY_LOCKOUT_UNTIL, 0L)
+            .apply()
+    }
+
+    private fun recordFailedAttempt(context: Context): Long {
+        val p = prefs(context)
+        val attempts = p.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
+        val lockoutMs = when {
+            attempts < MAX_FREE_ATTEMPTS -> 0L
+            attempts == MAX_FREE_ATTEMPTS -> 30_000L
+            attempts == MAX_FREE_ATTEMPTS + 1 -> 60_000L
+            attempts == MAX_FREE_ATTEMPTS + 2 -> 120_000L
+            else -> 300_000L
+        }
+        val until = if (lockoutMs > 0L) System.currentTimeMillis() + lockoutMs else 0L
+        p.edit()
+            .putInt(KEY_FAILED_ATTEMPTS, attempts)
+            .putLong(KEY_LOCKOUT_UNTIL, until)
+            .commit()
+        return lockoutMs
     }
 
     fun setPassword(context: Context, password: String): Boolean {
@@ -106,18 +172,17 @@ object ParallelSpaceManager {
         val saved = prefs(context).edit()
             .putString(KEY_PWD_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
             .putString(KEY_PWD_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+            .putInt(KEY_FAILED_ATTEMPTS, 0)
+            .putLong(KEY_LOCKOUT_UNTIL, 0L)
             .commit()
         if (saved) {
-            try {
-                Settings.Secure.putInt(context.contentResolver, SETTING_HAS_PASSWORD, 1)
-            } catch (e: Exception) {
-                Log.w(TAG, "Unable to mirror password status flag", e)
-            }
+            mirrorPasswordFlag(context, true)
         }
         return saved
     }
 
     fun verifyPassword(context: Context, password: String): Boolean {
+        if (getLockoutRemainingMs(context) > 0L) return false
         val p = prefs(context)
         val saltB64 = p.getString(KEY_PWD_SALT, null) ?: return false
         val hashB64 = p.getString(KEY_PWD_HASH, null) ?: return false
@@ -132,7 +197,13 @@ object ParallelSpaceManager {
             return false
         }
         val actual = pbkdf2(password, salt) ?: return false
-        return MessageDigest.isEqual(expected, actual)
+        val ok = MessageDigest.isEqual(expected, actual)
+        if (ok) {
+            clearFailedAttempts(context)
+        } else {
+            recordFailedAttempt(context)
+        }
+        return ok
     }
 
     private fun pbkdf2(password: String, salt: ByteArray): ByteArray? {
@@ -160,7 +231,19 @@ object ParallelSpaceManager {
     fun isProfileLocked(context: Context): Boolean {
         val um = context.getSystemService(UserManager::class.java) ?: return true
         val handle = getProfileUser(context) ?: return true
-        return !um.isUserRunning(handle) || um.isQuietModeEnabled(handle)
+        return !um.isUserRunning(handle) || !um.isUserUnlocked(handle) || um.isQuietModeEnabled(handle)
+    }
+
+    private fun setHiddenEntryPoint(context: Context, hidden: Boolean) {
+        try {
+            Settings.Secure.putInt(
+                context.contentResolver,
+                Settings.Secure.HIDE_PRIVATESPACE_ENTRY_POINT,
+                if (hidden) 1 else 0,
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed updating HIDE_PRIVATESPACE_ENTRY_POINT=$hidden", e)
+        }
     }
 
     /**
@@ -208,7 +291,7 @@ object ParallelSpaceManager {
                 userId,
             )
             // Keep the stock All Apps Private Space entry hidden while Parallel Space manages it.
-            Settings.Secure.putInt(cr, Settings.Secure.HIDE_PRIVATESPACE_ENTRY_POINT, 1)
+            setHiddenEntryPoint(context, true)
         } catch (e: Exception) {
             Log.w(TAG, "Failed initializing profile settings for $userId", e)
         }
@@ -217,7 +300,9 @@ object ParallelSpaceManager {
     }
 
     /**
-     * Silently disables quiet mode once our biometric or secondary password gate succeeds.
+     * Starts the profile and waits for CE storage unlock and quiet-mode clearance.
+     * Returns null if quiet mode remains enabled (e.g. awaiting OS credential prompt)
+     * or if the profile fails to reach unlocked state.
      */
     fun unlockProfile(context: Context): UserHandle? {
         val handle = ensureProfileCreated(context) ?: return null
@@ -232,8 +317,6 @@ object ParallelSpaceManager {
             }
         }
 
-        // Private Space (USER_TYPE_PROFILE_PRIVATE) forbids QUIET_MODE_DISABLE_DONT_ASK_CREDENTIAL
-        // in UserManagerService. If an older build left FLAG_QUIET_MODE set, fall back to flags=0.
         if (um.isQuietModeEnabled(handle)) {
             val requested = try {
                 um.requestQuietModeEnabled(false, handle, 0)
@@ -241,21 +324,35 @@ object ParallelSpaceManager {
                 Log.e(TAG, "requestQuietModeEnabled(false) failed", e)
                 false
             }
-            if (!requested) {
-                Log.w(TAG, "Quiet mode disable returned false for $handle (running=${um.isUserRunning(handle)})")
+            if (!requested && um.isQuietModeEnabled(handle)) {
+                Log.w(TAG, "Quiet mode remained enabled for $handle; refusing to enter locked space")
+                return null
             }
         }
 
-        // Wait briefly for user unlock / CE mount readiness after cold start.
-        val deadline = System.currentTimeMillis() + 3500L
-        while (!um.isUserRunning(handle) && System.currentTimeMillis() < deadline) {
+        // Wait for running + unlocked (CE mounted) + quiet mode disabled.
+        val deadline = System.currentTimeMillis() + 4500L
+        while (
+            (!um.isUserRunning(handle) || !um.isUserUnlocked(handle) || um.isQuietModeEnabled(handle)) &&
+            System.currentTimeMillis() < deadline
+        ) {
             try {
                 Thread.sleep(80L)
             } catch (_: InterruptedException) {
+                // Keep looping on spurious wakeup only if not cancelled externally.
                 break
             }
         }
-        return if (um.isUserRunning(handle)) handle else null
+        return if (um.isUserRunning(handle) && um.isUserUnlocked(handle) && !um.isQuietModeEnabled(handle)) {
+            handle
+        } else {
+            Log.w(
+                TAG,
+                "Profile $handle not ready (running=${um.isUserRunning(handle)}, " +
+                    "unlocked=${um.isUserUnlocked(handle)}, quiet=${um.isQuietModeEnabled(handle)})",
+            )
+            null
+        }
     }
 
     fun lockProfile(context: Context): Boolean {
@@ -264,7 +361,7 @@ object ParallelSpaceManager {
         val handle = getProfileUser(context) ?: return false
         return try {
             // Stop the profile without setting FLAG_QUIET_MODE so our biometric/secondary password
-            // gate can cleanly restart it via startProfile() without a second AOSP prompt.
+            // gate can restart it via startProfile() without a second AOSP prompt.
             if (um.isUserRunning(handle)) {
                 am.stopProfile(handle)
             } else {
@@ -293,12 +390,17 @@ object ParallelSpaceManager {
             prefs(context).edit()
                 .remove(KEY_PWD_SALT)
                 .remove(KEY_PWD_HASH)
+                .remove(KEY_FAILED_ATTEMPTS)
+                .remove(KEY_LOCKOUT_UNTIL)
                 .remove(KEY_DOCK_PKGS)
-                .apply()
+                .commit()
+            mirrorPasswordFlag(context, false)
             try {
-                Settings.Secure.putInt(context.contentResolver, SETTING_HAS_PASSWORD, 0)
-            } catch (_: Exception) {
+                Settings.Secure.putInt(context.contentResolver, SETTING_ENABLED, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed resetting parallel_space_enabled", e)
             }
+            setHiddenEntryPoint(context, false)
         }
         return removed
     }
@@ -347,7 +449,6 @@ object ParallelSpaceManager {
                 return@mapNotNull null
             }
             val appInfo = info.applicationInfo
-            // Skip pure persistent/core platform stubs if somehow exposed.
             if (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_PERSISTENT) != 0) {
                 return@mapNotNull null
             }
@@ -362,9 +463,10 @@ object ParallelSpaceManager {
 
     /**
      * Installs an already-installed owner app into Parallel Space with fresh isolated data.
+     * Returns a [PackageManager] install status code (`INSTALL_SUCCEEDED` on success).
      */
-    fun cloneApp(context: Context, packageName: String): Boolean {
-        val handle = unlockProfile(context) ?: return false
+    fun cloneApp(context: Context, packageName: String): Int {
+        val handle = unlockProfile(context) ?: return PackageManager.INSTALL_FAILED_INTERNAL_ERROR
         return try {
             val res = AppGlobals.getPackageManager().installExistingPackageAsUser(
                 packageName,
@@ -375,14 +477,13 @@ object ParallelSpaceManager {
             )
             if (res == PackageManager.INSTALL_SUCCEEDED) {
                 Log.i(TAG, "Cloned $packageName into Parallel Space (${handle.identifier})")
-                true
             } else {
                 Log.e(TAG, "installExistingPackageAsUser($packageName) returned $res")
-                false
             }
+            res
         } catch (e: Exception) {
             Log.e(TAG, "Failed cloning $packageName", e)
-            false
+            PackageManager.INSTALL_FAILED_INTERNAL_ERROR
         }
     }
 
@@ -412,7 +513,6 @@ object ParallelSpaceManager {
         try {
             val intent = Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:$packageName"))
                 .putExtra(Intent.EXTRA_UNINSTALL_ALL_USERS, false)
-                .putExtra(Intent.EXTRA_USER, handle)
             activity.startActivityAsUser(intent, handle)
         } catch (e: Exception) {
             Log.e(TAG, "Failed launching uninstall for $packageName", e)
@@ -422,7 +522,8 @@ object ParallelSpaceManager {
     fun getDockPackages(context: Context): MutableList<String> {
         val raw = prefs(context).getString(KEY_DOCK_PKGS, null)
         if (raw.isNullOrBlank()) return mutableListOf()
-        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_DOCK_APPS)
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            .take(MAX_DOCK_APPS)
             .toMutableList()
     }
 
@@ -432,11 +533,15 @@ object ParallelSpaceManager {
             .apply()
     }
 
-    fun pinToDock(context: Context, packageName: String) {
+    fun pinToDock(context: Context, packageName: String, validPackages: Set<String> = emptySet()) {
         val list = getDockPackages(context)
+        if (validPackages.isNotEmpty()) {
+            list.retainAll(validPackages)
+        }
         list.remove(packageName)
-        if (list.size >= MAX_DOCK_APPS) {
-            list.removeAt(list.lastIndex)
+        while (list.size >= MAX_DOCK_APPS) {
+            // Evict oldest pinned entry instead of leaving stale/last items behind.
+            list.removeAt(0)
         }
         list.add(packageName)
         saveDockPackages(context, list)
@@ -453,7 +558,12 @@ object ParallelSpaceManager {
         val saved = getDockPackages(context)
         val byPkg = allApps.associateBy { it.packageName }
         if (saved.isNotEmpty()) {
-            return saved.mapNotNull { byPkg[it] }.take(MAX_DOCK_APPS)
+            val resolved = saved.mapNotNull { byPkg[it] }.take(MAX_DOCK_APPS)
+            // Prune uninstalled packages immediately so they stop occupying dock slots.
+            if (resolved.size != saved.size) {
+                saveDockPackages(context, resolved.map { it.packageName })
+            }
+            return resolved
         }
         // Seed dock neatly on first visit with common utility apps if present.
         val preferred = listOf("dialer", "phone", "documentsui", "files", "gallery", "photos", "camera", "messaging", "notes")

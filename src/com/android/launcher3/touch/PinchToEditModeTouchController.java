@@ -142,13 +142,12 @@ public class PinchToEditModeTouchController implements TouchController {
         if (!mTracking) {
             mTracking = true;
             mStartSpan = span;
-            // Claim two-finger gestures immediately so vertical swipe controllers
-            // (app drawer / notification shade) cannot steal the pinch.
-            return true;
+            // Wait until the pinch actually moves in an enabled direction before stealing touch.
+            return false;
         }
 
         if (mTriggered || mStartSpan <= 0f) {
-            return true;
+            return mTriggered;
         }
 
         if (mLauncher.isInState(LauncherState.NORMAL)) {
@@ -166,7 +165,7 @@ public class PinchToEditModeTouchController implements TouchController {
             }
         }
 
-        return true;
+        return false;
     }
 
     @Override

@@ -21,6 +21,7 @@ import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -32,11 +33,10 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import com.android.launcher3.R
-import java.util.concurrent.Executors
 
 /**
  * Biometric + secondary password gate for entering, configuring or deleting
- * Parallel Space. Renders over the user's existing wallpaper.
+ * Parallel Space. Uses FLAG_SECURE and app-scoped I/O execution.
  */
 class ParallelSpaceAuthActivity : Activity() {
 
@@ -44,6 +44,7 @@ class ParallelSpaceAuthActivity : Activity() {
         const val ACTION_OPEN_SPACE = "com.android.launcher3.action.PARALLEL_SPACE_OPEN"
         const val ACTION_SET_PASSWORD = "com.android.launcher3.action.PARALLEL_SPACE_SET_PASSWORD"
         const val ACTION_DELETE_SPACE = "com.android.launcher3.action.PARALLEL_SPACE_DELETE"
+        private const val STATE_PROMPT_SHOWN = "parallel_space.prompt_shown"
 
         @JvmStatic
         fun launch(context: Context, action: String = ACTION_OPEN_SPACE) {
@@ -74,24 +75,29 @@ class ParallelSpaceAuthActivity : Activity() {
         SETUP_NEW_PWD_ONLY,
     }
 
-    private val bgExecutor = Executors.newSingleThreadExecutor()
     private var cancellationSignal: CancellationSignal? = null
     private lateinit var mode: Mode
     private lateinit var rootContainer: FrameLayout
     private var cardView: LinearLayout? = null
     private var destroyed = false
+    private var promptShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setDecorFitsSystemWindows(false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
 
+        val action = intent?.action ?: ACTION_OPEN_SPACE
+        if (action == ACTION_OPEN_SPACE && !ParallelSpaceManager.isEnabled(this)) {
+            Toast.makeText(this, R.string.parallel_space_disabled, Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
         rootContainer = FrameLayout(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xB80A0D14.toInt(), 0xD60A0D14.toInt()),
-            )
+            setBackgroundColor(0xE8111317.toInt())
             setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
@@ -102,7 +108,8 @@ class ParallelSpaceAuthActivity : Activity() {
         }
         setContentView(rootContainer)
 
-        val action = intent?.action ?: ACTION_OPEN_SPACE
+        promptShown = savedInstanceState?.getBoolean(STATE_PROMPT_SHOWN, false) ?: false
+
         val hasPwd = ParallelSpaceManager.hasPassword(this)
         mode = when (action) {
             ACTION_SET_PASSWORD ->
@@ -112,6 +119,12 @@ class ParallelSpaceAuthActivity : Activity() {
                 if (hasPwd) Mode.VERIFY_TO_OPEN else Mode.SETUP_NEW_PWD_THEN_OPEN
         }
 
+        if (mode == Mode.VERIFY_TO_DELETE && ParallelSpaceManager.getProfileUser(this) == null && !hasPwd) {
+            Toast.makeText(this, R.string.parallel_space_no_profile, Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
         if (mode == Mode.VERIFY_TO_DELETE && !hasPwd) {
             confirmDeleteSpace()
             return
@@ -119,19 +132,26 @@ class ParallelSpaceAuthActivity : Activity() {
 
         when (mode) {
             Mode.SETUP_NEW_PWD_THEN_OPEN, Mode.SETUP_NEW_PWD_ONLY -> showSetPasswordCard()
-            else -> beginVerification()
+            else -> {
+                if (promptShown) showPasswordVerifyCard() else beginVerification()
+            }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_PROMPT_SHOWN, promptShown)
     }
 
     override fun onDestroy() {
         destroyed = true
         cancellationSignal?.cancel()
-        bgExecutor.shutdownNow()
         super.onDestroy()
     }
 
     private fun beginVerification() {
         if (canUseBiometric()) {
+            promptShown = true
             showBiometricPrompt()
         } else {
             showPasswordVerifyCard()
@@ -172,7 +192,10 @@ class ParallelSpaceAuthActivity : Activity() {
             mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    if (!destroyed) onVerified()
+                    if (!destroyed) {
+                        ParallelSpaceManager.clearFailedAttempts(applicationContext)
+                        onVerified()
+                    }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -205,14 +228,14 @@ class ParallelSpaceAuthActivity : Activity() {
         }
         val subtitle = getString(R.string.parallel_space_auth_subtitle)
 
-        val card = buildGlassCard()
+        val card = buildCard()
         card.addView(buildLockHeader(title, subtitle))
 
         val input = buildPasswordField(getString(R.string.parallel_space_password_hint))
         card.addView(input, matchWrapMarginTop(20))
 
         val errorText = TextView(this).apply {
-            setTextColor(0xFFFF7A7A.toInt())
+            setTextColor(0xFFF0A1A1.toInt())
             textSize = 13f
             visibility = View.GONE
             gravity = Gravity.CENTER_HORIZONTAL
@@ -226,27 +249,44 @@ class ParallelSpaceAuthActivity : Activity() {
         val cancelBtn = buildSecondaryButton(getString(android.R.string.cancel)) { finish() }
         val verifyBtn = buildPrimaryButton(getString(android.R.string.ok)) {}
 
+        val showLockout = { remainingMs: Long ->
+            val secs = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+            errorText.text = getString(R.string.parallel_space_lockout, secs)
+            errorText.visibility = View.VISIBLE
+        }
+
         val submit = {
-            val entered = input.text?.toString().orEmpty()
-            if (entered.isEmpty()) {
-                errorText.text = getString(R.string.parallel_space_password_wrong)
-                errorText.visibility = View.VISIBLE
+            val remaining = ParallelSpaceManager.getLockoutRemainingMs(applicationContext)
+            if (remaining > 0L) {
+                showLockout(remaining)
                 shake(card)
             } else {
-                verifyBtn.isEnabled = false
-                bgExecutor.execute {
-                    val ok = ParallelSpaceManager.verifyPassword(this, entered)
-                    runOnUiThread {
-                        if (destroyed) return@runOnUiThread
-                        verifyBtn.isEnabled = true
-                        if (ok) {
-                            hideKeyboard(input)
-                            onVerified()
-                        } else {
-                            input.setText("")
-                            errorText.text = getString(R.string.parallel_space_password_wrong)
-                            errorText.visibility = View.VISIBLE
-                            shake(card)
+                val entered = input.text?.toString().orEmpty()
+                if (entered.isEmpty()) {
+                    errorText.text = getString(R.string.parallel_space_password_wrong)
+                    errorText.visibility = View.VISIBLE
+                    shake(card)
+                } else {
+                    verifyBtn.isEnabled = false
+                    ParallelSpaceManager.ioExecutor.execute {
+                        val ok = ParallelSpaceManager.verifyPassword(applicationContext, entered)
+                        val lockoutAfter = if (ok) 0L else ParallelSpaceManager.getLockoutRemainingMs(applicationContext)
+                        runOnUiThread {
+                            if (destroyed) return@runOnUiThread
+                            verifyBtn.isEnabled = true
+                            if (ok) {
+                                hideKeyboard(input)
+                                onVerified()
+                            } else {
+                                input.setText("")
+                                if (lockoutAfter > 0L) {
+                                    showLockout(lockoutAfter)
+                                } else {
+                                    errorText.text = getString(R.string.parallel_space_password_wrong)
+                                    errorText.visibility = View.VISIBLE
+                                }
+                                shake(card)
+                            }
                         }
                     }
                 }
@@ -263,7 +303,7 @@ class ParallelSpaceAuthActivity : Activity() {
         }
 
         if (canUseBiometric()) {
-            val bioBtn = buildSecondaryButton("Fingerprint") {
+            val bioBtn = buildSecondaryButton(getString(R.string.parallel_space_use_fingerprint)) {
                 hideKeyboard(input)
                 showBiometricPrompt()
             }
@@ -288,7 +328,7 @@ class ParallelSpaceAuthActivity : Activity() {
         }
         val subtitle = getString(R.string.parallel_space_set_password_subtitle)
 
-        val card = buildGlassCard()
+        val card = buildCard()
         card.addView(buildLockHeader(title, subtitle))
 
         val firstInput = buildPasswordField(getString(R.string.parallel_space_password_hint)).apply {
@@ -301,7 +341,7 @@ class ParallelSpaceAuthActivity : Activity() {
         card.addView(confirmInput, matchWrapMarginTop(12))
 
         val errorText = TextView(this).apply {
-            setTextColor(0xFFFF7A7A.toInt())
+            setTextColor(0xFFF0A1A1.toInt())
             textSize = 13f
             visibility = View.GONE
             gravity = Gravity.CENTER_HORIZONTAL
@@ -330,8 +370,8 @@ class ParallelSpaceAuthActivity : Activity() {
                 }
                 else -> {
                     saveBtn.isEnabled = false
-                    bgExecutor.execute {
-                        val ok = ParallelSpaceManager.setPassword(this, pwd)
+                    ParallelSpaceManager.ioExecutor.execute {
+                        val ok = ParallelSpaceManager.setPassword(applicationContext, pwd)
                         runOnUiThread {
                             if (destroyed) return@runOnUiThread
                             saveBtn.isEnabled = true
@@ -376,26 +416,25 @@ class ParallelSpaceAuthActivity : Activity() {
     }
 
     private fun unlockAndOpenSpace() {
-        val card = buildGlassCard().apply { gravity = Gravity.CENTER_HORIZONTAL }
-        val progress = ProgressBar(this).apply {
-            isIndeterminate = true
-        }
+        val card = buildCard().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val progress = ProgressBar(this).apply { isIndeterminate = true }
         card.addView(progress, LinearLayout.LayoutParams(dp(40), dp(40)))
         val label = TextView(this).apply {
             text = getString(R.string.parallel_space_preparing)
-            setTextColor(0xE6FFFFFF.toInt())
+            setTextColor(0xFFECECF1.toInt())
             textSize = 15f
             gravity = Gravity.CENTER
         }
         card.addView(label, matchWrapMarginTop(16))
         swapCard(card)
 
-        bgExecutor.execute {
-            val handle = ParallelSpaceManager.unlockProfile(this)
+        val appCtx = applicationContext
+        ParallelSpaceManager.ioExecutor.execute {
+            val handle = ParallelSpaceManager.unlockProfile(appCtx)
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 if (handle == null) {
-                    val exists = ParallelSpaceManager.getProfileUser(this) != null
+                    val exists = ParallelSpaceManager.getProfileUser(appCtx) != null
                     Toast.makeText(
                         this,
                         if (exists) R.string.parallel_space_unlock_failed else R.string.parallel_space_create_failed,
@@ -420,13 +459,14 @@ class ParallelSpaceAuthActivity : Activity() {
             .setTitle(R.string.parallel_space_delete_title)
             .setMessage(R.string.parallel_space_delete_message)
             .setPositiveButton(R.string.parallel_space_delete_confirm) { _, _ ->
-                bgExecutor.execute {
-                    ParallelSpaceManager.deleteProfile(this)
+                val appCtx = applicationContext
+                ParallelSpaceManager.ioExecutor.execute {
+                    val deleted = ParallelSpaceManager.deleteProfile(appCtx)
                     runOnUiThread {
                         if (destroyed) return@runOnUiThread
                         Toast.makeText(
                             this,
-                            R.string.parallel_space_deleted,
+                            if (deleted) R.string.parallel_space_deleted else R.string.parallel_space_delete_failed,
                             Toast.LENGTH_SHORT,
                         ).show()
                         finish()
@@ -438,14 +478,14 @@ class ParallelSpaceAuthActivity : Activity() {
             .show()
     }
 
-    private fun buildGlassCard(): LinearLayout {
+    private fun buildCard(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(26), dp(24), dp(24))
             background = GradientDrawable().apply {
                 cornerRadius = dp(28).toFloat()
-                setColor(0x28FFFFFF)
-                setStroke(dp(1), 0x38FFFFFF)
+                setColor(0xFF1B1E24.toInt())
+                setStroke(dp(1), 0x1FFFFFFF)
             }
         }
     }
@@ -456,18 +496,18 @@ class ParallelSpaceAuthActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             val icon = ImageView(this@ParallelSpaceAuthActivity).apply {
                 setImageResource(R.drawable.ic_parallel_space_lock)
+                setColorFilter(0xFFB1C8F0.toInt())
                 setPadding(dp(12), dp(12), dp(12), dp(12))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(0x26FFFFFF)
-                    setStroke(dp(1), 0x33FFFFFF)
+                    setColor(0xFF22324A.toInt())
                 }
             }
             addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
 
             val titleView = TextView(this@ParallelSpaceAuthActivity).apply {
                 text = title
-                setTextColor(Color.WHITE)
+                setTextColor(0xFFECECF1.toInt())
                 textSize = 20f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER
@@ -476,7 +516,7 @@ class ParallelSpaceAuthActivity : Activity() {
 
             val subView = TextView(this@ParallelSpaceAuthActivity).apply {
                 text = subtitle
-                setTextColor(0xB8FFFFFF.toInt())
+                setTextColor(0xFF9E9EAE.toInt())
                 textSize = 13f
                 gravity = Gravity.CENTER
             }
@@ -487,8 +527,8 @@ class ParallelSpaceAuthActivity : Activity() {
     private fun buildPasswordField(hintText: String): EditText {
         return EditText(this).apply {
             hint = hintText
-            setHintTextColor(0x80FFFFFF.toInt())
-            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF7C8292.toInt())
+            setTextColor(0xFFECECF1.toInt())
             textSize = 16f
             singleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -496,8 +536,8 @@ class ParallelSpaceAuthActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(0x1FFFFFFF)
-                setStroke(dp(1), 0x33FFFFFF)
+                setColor(0xFF252932.toInt())
+                setStroke(dp(1), 0x1FFFFFFF)
             }
         }
     }
@@ -511,13 +551,13 @@ class ParallelSpaceAuthActivity : Activity() {
         return Button(this).apply {
             text = label
             isAllCaps = false
-            setTextColor(0xFF0C1018.toInt())
+            setTextColor(0xFF10243F.toInt())
             textSize = 15f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(0xF2FFFFFF.toInt())
+                setColor(0xFFB1C8F0.toInt())
             }
             setOnClickListener { onClick() }
         }
@@ -527,13 +567,13 @@ class ParallelSpaceAuthActivity : Activity() {
         return Button(this).apply {
             text = label
             isAllCaps = false
-            setTextColor(Color.WHITE)
+            setTextColor(0xFFECECF1.toInt())
             textSize = 15f
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(0x1FFFFFFF)
-                setStroke(dp(1), 0x33FFFFFF)
+                setColor(0xFF252932.toInt())
+                setStroke(dp(1), 0x1FFFFFFF)
             }
             setOnClickListener { onClick() }
         }

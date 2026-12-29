@@ -730,13 +730,22 @@
 
     <!-- Parallel Space -->
     <string name="parallel_space_title">Parallel Space</string>
-    <string name="parallel_space_move_out">Move\nfiles out</string>
-    <string name="parallel_space_move_in">Move\nfiles in</string>
+    <string name="parallel_space_move_out">Files out</string>
+    <string name="parallel_space_move_in">Files in</string>
     <string name="parallel_space_add_app">Add app</string>
     <string name="parallel_space_exit">Exit Parallel Space</string>
     <string name="parallel_space_auth_title">Unlock Parallel Space</string>
     <string name="parallel_space_auth_subtitle">Verify with fingerprint or secondary password</string>
     <string name="parallel_space_use_password">Use password</string>
+    <string name="parallel_space_use_fingerprint">Fingerprint</string>
+    <string name="parallel_space_lockout">Too many attempts. Try again in %1$ds</string>
+    <string name="parallel_space_disabled">Parallel Space is disabled in settings</string>
+    <string name="parallel_space_no_profile">No Parallel Space profile found</string>
+    <string name="parallel_space_delete_failed">Could not delete Parallel Space</string>
+    <string name="parallel_space_no_matches">No matching apps</string>
+    <string name="parallel_space_search_files">Search files…</string>
+    <string name="parallel_space_clone_restricted">This app cannot be cloned</string>
+    <string name="parallel_space_transfer_progress">Transferring %1$d of %2$d…</string>
     <string name="parallel_space_password_hint">Secondary password</string>
     <string name="parallel_space_confirm_password_hint">Confirm password</string>
     <string name="parallel_space_set_password_title">Set secondary password</string>

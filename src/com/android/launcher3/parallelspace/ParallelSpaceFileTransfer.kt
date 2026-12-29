@@ -28,7 +28,7 @@ object ParallelSpaceFileTransfer {
     private const val BUFFER_BYTES = 64 * 1024
     private const val DEFAULT_MIME = "application/octet-stream"
     private const val FOLDER_NAME = "ParallelSpace"
-    private const val MAX_QUERY_ITEMS = 300
+    private const val MAX_QUERY_ITEMS = 500
 
     enum class Filter(val label: String) {
         ALL("All"),
@@ -76,16 +76,47 @@ object ParallelSpaceFileTransfer {
             MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.RELATIVE_PATH,
         )
-        val selection = "${MediaStore.MediaColumns.SIZE} > 0 AND " +
-            "${MediaStore.MediaColumns.IS_PENDING} = 0 AND " +
-            "${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE ?"
-        val selectionArgs = arrayOf("Android/%")
+
+        val clauses = mutableListOf(
+            "${MediaStore.MediaColumns.SIZE} > 0",
+            "${MediaStore.MediaColumns.IS_PENDING} = 0",
+            // Guard against SQL NULL evaluating to false in NOT LIKE.
+            "(${MediaStore.MediaColumns.RELATIVE_PATH} IS NULL OR ${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE ?)",
+        )
+        val args = mutableListOf("Android/%")
+
+        // Apply MIME filter in SQL before the row cap so older documents aren't hidden by photos.
+        when (filter) {
+            Filter.IMAGES -> {
+                clauses += "${MediaStore.MediaColumns.MIME_TYPE} LIKE ?"
+                args += "image/%"
+            }
+            Filter.VIDEOS -> {
+                clauses += "${MediaStore.MediaColumns.MIME_TYPE} LIKE ?"
+                args += "video/%"
+            }
+            Filter.DOCS -> {
+                clauses += "(${MediaStore.MediaColumns.MIME_TYPE} IS NULL OR (" +
+                    "${MediaStore.MediaColumns.MIME_TYPE} NOT LIKE ? AND " +
+                    "${MediaStore.MediaColumns.MIME_TYPE} NOT LIKE ?))"
+                args += "image/%"
+                args += "video/%"
+            }
+            Filter.ALL -> Unit
+        }
+
+        val needle = query.trim()
+        if (needle.isNotEmpty()) {
+            clauses += "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+            args += "%$needle%"
+        }
+
+        val selection = clauses.joinToString(" AND ")
         val sortOrder = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
-        val needle = query.trim().lowercase()
         val out = mutableListOf<SpaceFile>()
 
         try {
-            resolver.query(collection, projection, selection, selectionArgs, sortOrder)?.use { c ->
+            resolver.query(collection, projection, selection, args.toTypedArray(), sortOrder)?.use { c ->
                 val idIdx = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
                 val nameIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val mimeIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
@@ -97,8 +128,6 @@ object ParallelSpaceFileTransfer {
                     val name = c.getString(nameIdx) ?: continue
                     if (name.startsWith(".")) continue
                     val mime = c.getString(mimeIdx) ?: inferMimeType(name)
-                    if (!matchesFilter(filter, mime)) continue
-                    if (needle.isNotEmpty() && !name.lowercase().contains(needle)) continue
                     val id = c.getLong(idIdx)
                     val uri = ContentUris.withAppendedId(collection, id)
                     out.add(
@@ -170,6 +199,9 @@ object ParallelSpaceFileTransfer {
         var success = 0
         val total = sourceUris.size
         sourceUris.forEachIndexed { index, sourceUri ->
+            if (Thread.currentThread().isInterrupted) {
+                return TransferResult(success, total)
+            }
             val ok = transferSingle(context, sourceResolver, targetResolver, sourceUri, keepOriginal)
             if (ok) success++
             onProgress(index + 1, total)
@@ -184,9 +216,15 @@ object ParallelSpaceFileTransfer {
         sourceUri: Uri,
         keepOriginal: Boolean,
     ): Boolean {
-        val displayName = queryDisplayName(sourceResolver, sourceUri)
-            ?: "file_${System.currentTimeMillis()}"
-        val mimeType = sourceResolver.getType(sourceUri) ?: inferMimeType(displayName)
+        val rawName = queryDisplayName(sourceResolver, sourceUri)
+        val rawMime = sourceResolver.getType(sourceUri)?.takeIf { it.isNotBlank() }
+        val mimeType = rawMime ?: inferMimeType(rawName.orEmpty())
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
+        val displayName = when {
+            !rawName.isNullOrBlank() -> rawName
+            !ext.isNullOrBlank() -> "file_${System.currentTimeMillis()}.$ext"
+            else -> "file_${System.currentTimeMillis()}"
+        }
         val (collection, relativePath) = destinationForMime(mimeType)
 
         val values = ContentValues().apply {
@@ -203,37 +241,44 @@ object ParallelSpaceFileTransfer {
             null
         } ?: return false
 
-        var copied = false
+        var finalized = false
         try {
             val input = sourceResolver.openInputStream(sourceUri)
             if (input == null) {
                 Log.e(TAG, "Null input stream for $sourceUri")
-                targetResolver.delete(destUri, null, null)
+                safeDelete(targetResolver, destUri)
                 return false
             }
             input.use { ins ->
                 val output = targetResolver.openOutputStream(destUri)
                 if (output == null) {
                     Log.e(TAG, "Null output stream for $destUri")
-                    targetResolver.delete(destUri, null, null)
+                    safeDelete(targetResolver, destUri)
                     return false
                 }
                 output.use { outs ->
                     val buf = ByteArray(BUFFER_BYTES)
                     var read: Int
                     while (ins.read(buf).also { read = it } >= 0) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw IOException("Transfer interrupted")
+                        }
                         if (read > 0) outs.write(buf, 0, read)
                     }
                     outs.flush()
                 }
             }
-            targetResolver.update(
+            val updated = targetResolver.update(
                 destUri,
                 ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
                 null,
                 null,
             )
-            copied = true
+            if (updated > 0) {
+                finalized = true
+            } else {
+                Log.e(TAG, "Failed clearing IS_PENDING for $destUri (updated=$updated); aborting move")
+            }
         } catch (e: IOException) {
             Log.e(TAG, "Copy failed for $displayName", e)
         } catch (e: SecurityException) {
@@ -242,11 +287,8 @@ object ParallelSpaceFileTransfer {
             Log.e(TAG, "Unexpected error copying $displayName", e)
         }
 
-        if (!copied) {
-            try {
-                targetResolver.delete(destUri, null, null)
-            } catch (_: Exception) {
-            }
+        if (!finalized) {
+            safeDelete(targetResolver, destUri)
             return false
         }
 
@@ -254,6 +296,13 @@ object ParallelSpaceFileTransfer {
             deleteSource(context, sourceResolver, sourceUri)
         }
         return true
+    }
+
+    private fun safeDelete(resolver: ContentResolver, uri: Uri) {
+        try {
+            resolver.delete(uri, null, null)
+        } catch (_: Exception) {
+        }
     }
 
     private fun deleteSource(context: Context, resolver: ContentResolver, uri: Uri) {
@@ -295,15 +344,6 @@ object ParallelSpaceFileTransfer {
             else ->
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI to
                     "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER_NAME/"
-        }
-    }
-
-    private fun matchesFilter(filter: Filter, mimeType: String): Boolean {
-        return when (filter) {
-            Filter.ALL -> true
-            Filter.IMAGES -> mimeType.startsWith("image/")
-            Filter.VIDEOS -> mimeType.startsWith("video/")
-            Filter.DOCS -> !mimeType.startsWith("image/") && !mimeType.startsWith("video/")
         }
     }
 
