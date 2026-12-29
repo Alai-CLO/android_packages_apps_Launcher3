@@ -21,6 +21,8 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -51,6 +53,9 @@ class ParallelSpaceActivity : Activity() {
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private var destroyed = false
     private var exiting = false
+    private val backInvokedCallback = OnBackInvokedCallback {
+        // Ignore system back gesture; only the top-right exit button exits Parallel Space.
+    }
 
     private lateinit var gridLayout: GridLayout
     private lateinit var dockLayout: LinearLayout
@@ -88,6 +93,10 @@ class ParallelSpaceActivity : Activity() {
         )
 
         setContentView(buildRootView())
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            backInvokedCallback,
+        )
         reloadApps()
     }
 
@@ -107,6 +116,10 @@ class ParallelSpaceActivity : Activity() {
     override fun onDestroy() {
         destroyed = true
         try {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backInvokedCallback)
+        } catch (_: Exception) {
+        }
+        try {
             unregisterReceiver(screenOffReceiver)
         } catch (_: Exception) {
         }
@@ -116,7 +129,7 @@ class ParallelSpaceActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        exitAndMaybeLock()
+        // Ignore back navigation; only the top-right exit button exits Parallel Space.
     }
 
     private fun exitAndMaybeLock() {
