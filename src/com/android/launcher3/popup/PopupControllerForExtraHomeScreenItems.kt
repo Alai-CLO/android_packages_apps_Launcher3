@@ -27,6 +27,7 @@ import com.android.launcher3.AbstractFloatingView
 import com.android.launcher3.AppWidgetResizeFrame
 import com.android.launcher3.Launcher
 import com.android.launcher3.LauncherConstants
+import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.R
 import com.android.launcher3.dragndrop.LauncherDragController
 import com.android.launcher3.folder.FolderIcon
@@ -40,6 +41,7 @@ import com.android.launcher3.views.ActivityContext
 import com.android.launcher3.widget.LauncherAppWidgetHostView
 import com.android.launcher3.widget.WidgetManagerHelper
 import com.android.launcher3.widget.WidgetStackEditDialog
+import com.android.launcher3.widget.WidgetStackExpandOverlay
 import com.android.launcher3.widget.WidgetStackView
 
 /**
@@ -152,7 +154,21 @@ class PopupControllerForExtraHomeScreenItems<T>(
             }
         }
 
-        // 1b. "Edit stack" for managing order/widgets (One UI style)
+        // 1b. "Expand stack" (Alai fullscreen blurred arrange view) when enabled
+        if (itemView is WidgetStackView && LauncherPrefs.ALAI_WIDGET_STACK.get(itemView.context)) {
+            addShortcutRow(
+                popup = popup,
+                iconResId = R.drawable.ic_expand_arrows,
+                labelResId = R.string.expand_widget_stack,
+            ) {
+                AbstractFloatingView.closeAllOpenViews(activityContext)
+                if (launcher != null) {
+                    WidgetStackExpandOverlay.show(launcher, itemView)
+                }
+            }
+        }
+
+        // 1c. "Edit stack" for managing order/widgets (One UI style)
         if (itemView is WidgetStackView) {
             addShortcutRow(
                 popup = popup,

@@ -22,11 +22,14 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.os.Bundle
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -40,7 +43,11 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
 import com.android.launcher3.Launcher
+import com.android.launcher3.LauncherPrefChangeListener
 import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.Reorderable
 import com.android.launcher3.dragndrop.DraggableView
@@ -90,6 +97,21 @@ class WidgetStackView @JvmOverloads constructor(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var velocityTracker: VelocityTracker? = null
 
+    private var isAlaiWidgetStack = LauncherPrefs.ALAI_WIDGET_STACK.get(context)
+    private var isStackFanned = false
+    private var isReparenting = false
+    private var alaiSwipeCount = 0
+    private var expandTriggeredThisGesture = false
+    private var alaiStrategy = AlaiWidgetStackPhysics.resolveLayerStrategy(2, 2)
+    private val alaiSprings = HashMap<Pair<View, DynamicAnimation.ViewProperty>, SpringAnimation>()
+    private val alaiDelayedRuns = ArrayList<Runnable>()
+    private val autoCollapseRunnable = Runnable { collapseAlaiFan(animated = true) }
+    private val prefListener = LauncherPrefChangeListener { key ->
+        if (key == LauncherPrefs.ALAI_WIDGET_STACK.sharedPrefKey) {
+            applyAlaiStyleMode(LauncherPrefs.ALAI_WIDGET_STACK.get(context))
+        }
+    }
+
     private var pageIndicatorAlpha = 0f
     private var pageIndicatorFadeAnimator: ValueAnimator? = null
     private val dimPageIndicator = Runnable {
@@ -97,7 +119,11 @@ class WidgetStackView @JvmOverloads constructor(
         pageIndicatorFadeAnimator?.cancel()
         pageIndicatorFadeAnimator =
             ValueAnimator.ofFloat(pageIndicatorAlpha, PAGE_INDICATOR_IDLE_ALPHA).apply {
-                duration = PAGE_INDICATOR_FADE_DURATION_MS
+                duration = if (isAlaiWidgetStack) {
+                    AlaiWidgetStackPhysics.INDICATOR_HIDE_DURATION_MS
+                } else {
+                    PAGE_INDICATOR_FADE_DURATION_MS
+                }
                 addUpdateListener {
                     pageIndicatorAlpha = it.animatedValue as Float
                     invalidate()
@@ -131,22 +157,98 @@ class WidgetStackView @JvmOverloads constructor(
     val isVerticalSwipe: Boolean
         get() = stackInfo?.isVerticalSwipe == true
 
-    private fun pageExtent(): Float = (if (isVerticalSwipe) height else width).toFloat()
+    private fun usesVerticalAxis(): Boolean = isAlaiWidgetStack || isVerticalSwipe
+
+    private fun pageExtent(): Float = (if (usesVerticalAxis()) height else width).toFloat()
 
     init {
         setWillNotDraw(false)
         isFocusable = true
         accessibilityDelegate = activityContext.accessibilityDelegate
-        clipChildren = true
-        val enforcedRadius = RoundedCornerEnforcement.computeEnforcedRadius(context)
-        if (enforcedRadius > 0) {
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, enforcedRadius)
-                }
-            }
-            clipToOutline = true
+        refreshStrategyFromStack()
+        updateClippingAndOutlines()
+    }
+
+    private fun refreshStrategyFromStack() {
+        val stack = stackInfo
+        alaiStrategy = AlaiWidgetStackPhysics.resolveLayerStrategy(
+            stack?.spanX ?: 2,
+            stack?.spanY ?: 2,
+        )
+    }
+
+    private fun resolveCardCornerRadius(): Float {
+        val enforced = RoundedCornerEnforcement.computeEnforcedRadius(context)
+        return if (enforced > 0f) {
+            enforced
+        } else {
+            AlaiWidgetStackPhysics.DEFAULT_CARD_RADIUS_DP * resources.displayMetrics.density
         }
+    }
+
+    private fun updateClippingAndOutlines() {
+        if (isAlaiWidgetStack) {
+            clipChildren = false
+            clipToPadding = false
+            clipToOutline = false
+            outlineProvider = null
+            val radius = resolveCardCornerRadius()
+            childViews.forEach { applyChildOutline(it, radius) }
+        } else {
+            clipChildren = true
+            clipToPadding = false
+            val enforcedRadius = RoundedCornerEnforcement.computeEnforcedRadius(context)
+            if (enforcedRadius > 0) {
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, enforcedRadius)
+                    }
+                }
+                clipToOutline = true
+            } else {
+                outlineProvider = null
+                clipToOutline = false
+            }
+            childViews.forEach {
+                it.clipToOutline = false
+                it.outlineProvider = null
+                it.setRenderEffect(null)
+            }
+        }
+    }
+
+    private fun applyChildOutline(child: View, radius: Float) {
+        child.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radius)
+            }
+        }
+        child.clipToOutline = true
+    }
+
+    private fun applyAlaiStyleMode(enabled: Boolean) {
+        if (isAlaiWidgetStack == enabled) return
+        cancelAlaiAnimations()
+        snapAnimator?.cancel()
+        snapAnimator = null
+        isSwiping = false
+        isStackFanned = false
+        alaiSwipeCount = 0
+        translationZ = 0f
+        isAlaiWidgetStack = enabled
+        updateClippingAndOutlines()
+        val extent = pageExtent()
+        currentScroll = if (extent > 0f) currentPage * extent else 0f
+        if (enabled) {
+            applyAlaiRestState(fanned = false)
+        } else {
+            childViews.forEach {
+                it.rotation = 0f
+                it.setRenderEffect(null)
+            }
+            updateViewsForScroll(currentScroll)
+        }
+        invalidate()
     }
 
     fun bindStack(info: WidgetStackInfo, itemInflater: ItemInflater<*>) {
@@ -170,9 +272,15 @@ class WidgetStackView @JvmOverloads constructor(
         }
 
         currentPage = max(0, min(info.currentIndex, childViews.size - 1))
+        refreshStrategyFromStack()
+        updateClippingAndOutlines()
         val extent = pageExtent()
         currentScroll = if (extent > 0f) currentPage * extent else 0f
-        updateViewsForScroll(currentScroll)
+        if (isAlaiWidgetStack) {
+            applyAlaiRestState(fanned = false)
+        } else {
+            updateViewsForScroll(currentScroll)
+        }
         invalidate()
 
         if (childViews.isEmpty()) {
@@ -197,8 +305,15 @@ class WidgetStackView @JvmOverloads constructor(
         }
         child.translationX = 0f
         child.translationY = 0f
+        child.translationZ = 0f
         child.scaleX = 1f
         child.scaleY = 1f
+        child.rotation = 0f
+        child.alpha = 1f
+        child.setRenderEffect(null)
+        if (isAlaiWidgetStack) {
+            applyChildOutline(child, resolveCardCornerRadius())
+        }
         child.setOnLongClickListener {
             // Forward long clicks to the stack view so Launcher popup menu triggers
             performLongClick()
@@ -346,12 +461,21 @@ class WidgetStackView @JvmOverloads constructor(
 
     fun onStackResized(newSpanX: Int, newSpanY: Int, committed: Boolean) {
         val stack = stackInfo ?: return
+        cancelAlaiAnimations()
         snapAnimator?.cancel()
         snapAnimator = null
         isSwiping = false
+        isStackFanned = false
+        alaiSwipeCount = 0
+        translationZ = 0f
+        alaiStrategy = AlaiWidgetStackPhysics.resolveLayerStrategy(newSpanX, newSpanY)
         val extent = pageExtent()
         currentScroll = if (extent > 0f) currentPage * extent else 0f
-        updateViewsForScroll(currentScroll)
+        if (isAlaiWidgetStack) {
+            applyAlaiRestState(fanned = false)
+        } else {
+            updateViewsForScroll(currentScroll)
+        }
         childViews.forEach { child ->
             if (child is LauncherAppWidgetHostView) {
                 child.updateSizeRanges(newSpanX, newSpanY)
@@ -432,7 +556,11 @@ class WidgetStackView @JvmOverloads constructor(
         post {
             val extent = pageExtent()
             currentScroll = if (extent > 0f) currentPage * extent else 0f
-            updateViewsForScroll(currentScroll)
+            if (isAlaiWidgetStack) {
+                if (!isReparenting) applyAlaiRestState(fanned = isStackFanned)
+            } else {
+                updateViewsForScroll(currentScroll)
+            }
             invalidate()
         }
     }
@@ -442,21 +570,30 @@ class WidgetStackView @JvmOverloads constructor(
             currentPage = max(0, min(currentPage, childViews.size - 1))
             val extent = pageExtent()
             currentScroll = if (extent > 0f) currentPage * extent else 0f
-            updateViewsForScroll(currentScroll)
+            if (isAlaiWidgetStack) {
+                if (!isReparenting) applyAlaiRestState(fanned = false)
+            } else {
+                updateViewsForScroll(currentScroll)
+            }
             invalidate()
         }
     }
 
     override fun onSwipeOrientationChanged(isVertical: Boolean) {
+        cancelAlaiAnimations()
         snapAnimator?.cancel()
         isSwiping = false
         childViews.forEach { child ->
             child.translationX = 0f
             child.translationY = 0f
         }
-        val extent = (if (isVertical) height else width).toFloat()
+        val extent = (if (usesVerticalAxis()) height else width).toFloat()
         currentScroll = if (extent > 0f) currentPage * extent else 0f
-        updateViewsForScroll(currentScroll)
+        if (isAlaiWidgetStack) {
+            applyAlaiRestState(fanned = false)
+        } else {
+            updateViewsForScroll(currentScroll)
+        }
         invalidate()
     }
 
@@ -470,7 +607,9 @@ class WidgetStackView @JvmOverloads constructor(
     }
 
     override fun onStackReordered(fromIndex: Int, toIndex: Int) {
+        if (isReparenting) return
         val stack = stackInfo ?: return
+        cancelAlaiAnimations()
         snapAnimator?.cancel()
         val orderedInfos = stack.getWidgets()
         val reorderedViews = mutableListOf<View>()
@@ -489,12 +628,76 @@ class WidgetStackView @JvmOverloads constructor(
         currentPage = stack.currentIndex.coerceIn(0, max(0, childViews.size - 1))
         val extent = pageExtent()
         currentScroll = if (extent > 0f) currentPage * extent else 0f
-        updateViewsForScroll(currentScroll)
+        if (isAlaiWidgetStack) {
+            applyAlaiRestState(fanned = false)
+        } else {
+            updateViewsForScroll(currentScroll)
+        }
+        invalidate()
+    }
+
+    /** Detach and return live child views for [WidgetStackExpandOverlay]. */
+    fun beginReparent(): List<View> {
+        cancelAlaiAnimations()
+        snapAnimator?.cancel()
+        snapAnimator = null
+        isSwiping = false
+        isStackFanned = false
+        alaiSwipeCount = 0
+        translationZ = 0f
+        isReparenting = true
+        val handedOff = childViews.toList()
+        removeAllViews()
+        for (v in handedOff) {
+            v.setRenderEffect(null)
+            v.clipToOutline = false
+            v.outlineProvider = null
+        }
+        return handedOff
+    }
+
+    /** Reclaim child views from [WidgetStackExpandOverlay] in their final arranged order. */
+    fun endReparent(views: List<View>, targetPage: Int) {
+        val stack = stackInfo
+        removeAllViews()
+        childViews.clear()
+        val ordered = if (stack != null) {
+            val map = views.associateBy { it.tag }
+            stack.getWidgets().mapNotNull { map[it] }.ifEmpty { views }
+        } else {
+            views
+        }
+        for (view in ordered) {
+            (view.parent as? ViewGroup)?.removeView(view)
+            childViews.add(view)
+            addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            prepareChildView(view)
+        }
+        isReparenting = false
+        currentPage = targetPage.coerceIn(0, max(0, childViews.size - 1))
+        stack?.currentIndex = currentPage
+        (activityContext as? Launcher)?.let { launcher ->
+            stack?.let { launcher.modelWriter.updateItemInDatabase(it) }
+        }
+        refreshStrategyFromStack()
+        updateClippingAndOutlines()
+        val extent = pageExtent()
+        currentScroll = if (extent > 0f) currentPage * extent else 0f
+        if (isAlaiWidgetStack) {
+            applyAlaiRestState(fanned = false)
+        } else {
+            updateViewsForScroll(currentScroll)
+        }
         invalidate()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        LauncherPrefs.get(context).addListener(prefListener, LauncherPrefs.ALAI_WIDGET_STACK)
+        val latestPref = LauncherPrefs.ALAI_WIDGET_STACK.get(context)
+        if (latestPref != isAlaiWidgetStack) {
+            applyAlaiStyleMode(latestPref)
+        }
         val holder = activityContext.appWidgetHolder
         if (holder != null) {
             childViews.toList().forEach { child ->
@@ -575,7 +778,9 @@ class WidgetStackView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        LauncherPrefs.get(context).removeListener(prefListener, LauncherPrefs.ALAI_WIDGET_STACK)
         cancelClickJelly()
+        cancelAlaiAnimations()
         snapAnimator?.cancel()
         removeCallbacks(dimPageIndicator)
         pageIndicatorFadeAnimator?.cancel()
@@ -583,6 +788,7 @@ class WidgetStackView @JvmOverloads constructor(
         velocityTracker?.recycle()
         velocityTracker = null
         isSwiping = false
+        translationZ = 0f
         stackInfo?.removeListener(this)
         super.onDetachedFromWindow()
     }
@@ -599,7 +805,11 @@ class WidgetStackView @JvmOverloads constructor(
         pageIndicatorFadeAnimator?.cancel()
         pageIndicatorFadeAnimator =
             ValueAnimator.ofFloat(pageIndicatorAlpha, 1f).apply {
-                duration = PAGE_INDICATOR_SHOW_DURATION_MS
+                duration = if (isAlaiWidgetStack) {
+                    AlaiWidgetStackPhysics.INDICATOR_SHOW_DURATION_MS
+                } else {
+                    PAGE_INDICATOR_SHOW_DURATION_MS
+                }
                 addUpdateListener {
                     pageIndicatorAlpha = it.animatedValue as Float
                     invalidate()
@@ -611,7 +821,26 @@ class WidgetStackView @JvmOverloads constructor(
     private fun schedulePageIndicatorDim() {
         removeCallbacks(dimPageIndicator)
         if (isAttachedToWindow) {
-            postDelayed(dimPageIndicator, PAGE_INDICATOR_DIM_DELAY_MS)
+            val delayMs = if (isAlaiWidgetStack) {
+                AlaiWidgetStackPhysics.INDICATOR_AUTO_HIDE_DELAY_MS
+            } else {
+                PAGE_INDICATOR_DIM_DELAY_MS
+            }
+            postDelayed(dimPageIndicator, delayMs)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshStrategyFromStack()
+        updateClippingAndOutlines()
+        if (isAlaiWidgetStack && !isReparenting) {
+            cancelAlaiAnimations()
+            isStackFanned = false
+            alaiSwipeCount = 0
+            translationZ = 0f
+            applyAlaiRestState(fanned = false)
+            invalidate()
         }
     }
 
@@ -635,15 +864,32 @@ class WidgetStackView @JvmOverloads constructor(
             getChildAt(i).layout(0, 0, width, height)
         }
         if (changed) {
-            invalidateOutline()
+            refreshStrategyFromStack()
+            if (isAlaiWidgetStack) {
+                val radius = resolveCardCornerRadius()
+                childViews.forEach { applyChildOutline(it, radius) }
+            } else {
+                invalidateOutline()
+            }
+            cancelAlaiAnimations()
             snapAnimator?.cancel()
             snapAnimator = null
             isSwiping = false
+            isStackFanned = false
+            alaiSwipeCount = 0
+            translationZ = 0f
         }
+        if (isReparenting) return
         if (!isSwiping && snapAnimator?.isRunning != true) {
             currentScroll = currentPage * pageExtent()
         }
-        updateViewsForScroll(currentScroll)
+        if (isAlaiWidgetStack) {
+            if (!isSwiping && alaiSprings.isEmpty()) {
+                applyAlaiRestState(fanned = isStackFanned)
+            }
+        } else {
+            updateViewsForScroll(currentScroll)
+        }
     }
 
     private fun updateViewsForScroll(scroll: Float) {
@@ -685,16 +931,17 @@ class WidgetStackView @JvmOverloads constructor(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (childViews.size <= 1) {
+        if (childViews.size <= 1 || isReparenting) {
             return super.dispatchTouchEvent(ev)
         }
 
-        val vertical = isVerticalSwipe
+        val vertical = usesVerticalAxis()
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
                 lastTouchPos = if (vertical) ev.y else ev.x
+                expandTriggeredThisGesture = false
                 val wasAnimating = snapAnimator?.isRunning == true
                 snapAnimator?.cancel()
                 isSwiping = wasAnimating
@@ -740,11 +987,11 @@ class WidgetStackView @JvmOverloads constructor(
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (childViews.size <= 1) {
+        if (childViews.size <= 1 || isReparenting) {
             return false
         }
 
-        val vertical = isVerticalSwipe
+        val vertical = usesVerticalAxis()
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
@@ -757,7 +1004,11 @@ class WidgetStackView @JvmOverloads constructor(
                 velocityTracker?.addMovement(ev)
                 val primaryDelta = if (vertical) dy else dx
                 val crossDelta = if (vertical) dx else dy
-                if (!isSwiping && abs(primaryDelta) > touchSlop && abs(primaryDelta) > abs(crossDelta)) {
+                if (!isSwiping && abs(primaryDelta) > touchSlop && abs(primaryDelta) >= abs(crossDelta)) {
+                    if (isAlaiWidgetStack) {
+                        beginAlaiDrag()
+                        return true
+                    }
                     val canScrollNext = primaryDelta < 0 && currentPage < childViews.size - 1
                     val canScrollPrev = primaryDelta > 0 && currentPage > 0
                     if (canScrollNext || canScrollPrev) {
@@ -781,12 +1032,16 @@ class WidgetStackView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (childViews.size <= 1) {
+        if (childViews.size <= 1 || isReparenting) {
             return super.onTouchEvent(ev)
         }
 
         velocityTracker?.addMovement(ev)
-        val vertical = isVerticalSwipe
+        val vertical = usesVerticalAxis()
+
+        if (isAlaiWidgetStack) {
+            return handleAlaiTouchEvent(ev, vertical)
+        }
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -866,10 +1121,448 @@ class WidgetStackView @JvmOverloads constructor(
         return super.onTouchEvent(ev)
     }
 
+    private fun beginAlaiDrag() {
+        removeCallbacks(autoCollapseRunnable)
+        cancelAlaiDelayedRuns()
+        isSwiping = true
+        alaiSwipeCount++
+        translationZ = 100f
+        showPageIndicator()
+        parent?.requestDisallowInterceptTouchEvent(true)
+        if (!isStackFanned) {
+            isStackFanned = true
+            fanOutAlaiLayers()
+        }
+    }
+
+    private fun handleAlaiTouchEvent(ev: MotionEvent, vertical: Boolean): Boolean {
+        if (expandTriggeredThisGesture) return true
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.x - downX
+                val dy = ev.y - downY
+                val primaryDelta = if (vertical) dy else dx
+                val crossDelta = if (vertical) dx else dy
+                if (!isSwiping) {
+                    if (abs(primaryDelta) >= touchSlop && abs(primaryDelta) >= abs(crossDelta)) {
+                        downX = ev.x
+                        downY = ev.y
+                        beginAlaiDrag()
+                    } else {
+                        return true
+                    }
+                }
+                val dm = resources.displayMetrics
+                val screenPrimary = (if (vertical) dm.heightPixels else dm.widthPixels).toFloat()
+                val screenCross = (if (vertical) dm.widthPixels else dm.heightPixels).toFloat()
+                val cardPrimary = (if (vertical) height else width).toFloat()
+                val cardCross = (if (vertical) width else height).toFloat()
+                val drag = AlaiWidgetStackPhysics.computeDrag(
+                    primaryDelta = primaryDelta,
+                    crossDelta = crossDelta,
+                    primaryScreenExtent = screenPrimary,
+                    crossScreenExtent = screenCross,
+                    cardPrimaryExtent = cardPrimary,
+                    cardCrossExtent = cardCross,
+                    swipeCount = alaiSwipeCount,
+                    strategy = alaiStrategy,
+                    density = dm.density,
+                    verticalAxis = vertical,
+                )
+
+                if (drag.shouldExpand) {
+                    val launcher = activityContext as? Launcher
+                    if (launcher != null) {
+                        expandTriggeredThisGesture = true
+                        isSwiping = false
+                        isStackFanned = false
+                        alaiSwipeCount = 0
+                        translationZ = 0f
+                        cancelAlaiAnimations()
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        WidgetStackExpandOverlay.show(launcher, this)
+                        return true
+                    }
+                }
+
+                val count = childViews.size
+                val front = childViews.getOrNull(currentPage)
+                val prev = if (count > 1) childViews.getOrNull((currentPage + 1) % count) else null
+                val prevPrev = if (count > 2) childViews.getOrNull((currentPage + 2) % count) else null
+                val follow = AlaiWidgetStackPhysics.FOLLOW_HAND
+
+                if (front != null) {
+                    front.visibility = VISIBLE
+                    animateAlaiSpring(front, DynamicAnimation.TRANSLATION_X, drag.frontTx, follow)
+                    animateAlaiSpring(front, DynamicAnimation.TRANSLATION_Y, drag.frontTy, follow)
+                }
+                if (prev != null) {
+                    prev.visibility = VISIBLE
+                    animateAlaiSpring(prev, DynamicAnimation.TRANSLATION_X, drag.prevTx, follow)
+                    animateAlaiSpring(prev, DynamicAnimation.TRANSLATION_Y, drag.prevTy, follow)
+                    applyChildBlur(prev, drag.prevBlurPx)
+                }
+                if (prevPrev != null) {
+                    prevPrev.visibility = VISIBLE
+                    animateAlaiSpring(prevPrev, DynamicAnimation.TRANSLATION_X, drag.prevPrevTx, follow)
+                    animateAlaiSpring(prevPrev, DynamicAnimation.TRANSLATION_Y, drag.prevPrevTy, follow)
+                    applyChildBlur(prevPrev, drag.prevPrevBlurPx)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!isSwiping) {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+                velocityTracker?.computeCurrentVelocity(1000)
+                val velX = velocityTracker?.xVelocity ?: 0f
+                val velY = velocityTracker?.yVelocity ?: 0f
+                val dx = ev.x - downX
+                val dy = ev.y - downY
+                val dm = resources.displayMetrics
+                val primaryDelta = if (vertical) dy else dx
+                val crossDelta = if (vertical) dx else dy
+                val primaryVel = if (vertical) velY else velX
+                val crossVel = if (vertical) velX else velY
+                val screenPrimary = (if (vertical) dm.heightPixels else dm.widthPixels).toFloat()
+                val screenCross = (if (vertical) dm.widthPixels else dm.heightPixels).toFloat()
+                val cardPrimary = (if (vertical) height else width).toFloat()
+
+                val decision = AlaiWidgetStackPhysics.computeFlipDecision(
+                    primaryDelta = primaryDelta,
+                    primaryScreenExtent = screenPrimary,
+                    crossDelta = crossDelta,
+                    crossScreenExtent = screenCross,
+                    primaryVelocity = primaryVel,
+                    crossVelocity = crossVel,
+                    cardPrimaryExtent = cardPrimary,
+                )
+
+                val count = childViews.size
+                val oldTop = childViews.getOrNull(currentPage)
+                val willFlip = ev.actionMasked != MotionEvent.ACTION_CANCEL && decision.doPageChange && count > 1
+                if (willFlip) {
+                    currentPage = if (decision.goForward) {
+                        (currentPage + 1) % count
+                    } else {
+                        (currentPage - 1 + count) % count
+                    }
+                    stackInfo?.currentIndex = currentPage
+                    (activityContext as? Launcher)?.let { launcher ->
+                        stackInfo?.let { launcher.modelWriter.updateItemInDatabase(it) }
+                    }
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED)
+                }
+
+                currentScroll = currentPage * pageExtent()
+                settleAlaiLayers(
+                    activeView = oldTop,
+                    fromSpeedPrimary = if (primaryVel < 0f) decision.fromSpeedPrimary else 0f,
+                    fromSpeedCross = if (primaryVel < 0f) decision.fromSpeedCross else 0f,
+                    vertical = vertical,
+                )
+                isSwiping = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                scheduleAutoCollapse()
+                schedulePageIndicatorDim()
+                invalidate()
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun fanOutAlaiLayers() {
+        val density = resources.displayMetrics.density
+        val count = childViews.size
+        val defaultSpec = AlaiWidgetStackPhysics.NON_ACTIVE_SETTLE
+        for (layer in 1 until min(count, 3)) {
+            val idx = (currentPage + layer) % count
+            val v = childViews[idx]
+            v.visibility = VISIBLE
+            v.translationZ = (3 - layer).toFloat()
+            animateAlaiSpring(v, DynamicAnimation.SCALE_X, alaiStrategy.scale(layer), defaultSpec)
+            animateAlaiSpring(v, DynamicAnimation.SCALE_Y, alaiStrategy.scale(layer), defaultSpec)
+            animateAlaiSpring(v, DynamicAnimation.ALPHA, alaiStrategy.alpha(layer), defaultSpec)
+            animateAlaiSpring(v, DynamicAnimation.ROTATION, alaiStrategy.rotation(layer), defaultSpec)
+            animateAlaiSpring(v, DynamicAnimation.TRANSLATION_X, alaiStrategy.offsetX(layer, v.measuredWidth, density), defaultSpec)
+            animateAlaiSpring(v, DynamicAnimation.TRANSLATION_Y, alaiStrategy.offsetY(layer, density), defaultSpec)
+            applyChildBlur(v, alaiStrategy.blurPx(layer, density))
+        }
+    }
+
+    private fun settleAlaiLayers(
+        activeView: View?,
+        fromSpeedPrimary: Float,
+        fromSpeedCross: Float,
+        vertical: Boolean,
+    ) {
+        val density = resources.displayMetrics.density
+        val count = childViews.size
+        val maxShow = 3.coerceAtMost(count)
+        for (i in 0 until count) {
+            val v = childViews[i]
+            val layer = (i - currentPage + count) % count
+            val isActive = v === activeView
+            if (layer >= maxShow) {
+                v.translationZ = 0f
+                if (isActive) {
+                    animateAlaiSpring(v, DynamicAnimation.ALPHA, 0f, AlaiWidgetStackPhysics.FLIP_ALPHA)
+                    animateAlaiSpring(v, DynamicAnimation.SCALE_X, 1f, AlaiWidgetStackPhysics.FLIP_SCALE)
+                    animateAlaiSpring(v, DynamicAnimation.SCALE_Y, 1f, AlaiWidgetStackPhysics.FLIP_SCALE)
+                    animateAlaiSpring(v, DynamicAnimation.ROTATION, 0f, AlaiWidgetStackPhysics.FLIP_ROTATION_BLUR)
+                    animateAlaiSpring(v, DynamicAnimation.TRANSLATION_X, 0f, AlaiWidgetStackPhysics.FLIP_TRANSLATION)
+                    animateAlaiSpring(v, DynamicAnimation.TRANSLATION_Y, 0f, AlaiWidgetStackPhysics.FLIP_TRANSLATION)
+                    applyChildBlur(v, 0f)
+                } else {
+                    cancelAlaiSpringsFor(v)
+                    v.translationX = 0f
+                    v.translationY = 0f
+                    v.scaleX = 1f
+                    v.scaleY = 1f
+                    v.rotation = 0f
+                    v.alpha = 0f
+                    v.visibility = INVISIBLE
+                    applyChildBlur(v, 0f)
+                }
+                continue
+            }
+
+            v.visibility = VISIBLE
+            v.translationZ = (3 - layer).toFloat()
+            val tx = alaiStrategy.offsetX(layer, v.measuredWidth, density)
+            val ty = alaiStrategy.offsetY(layer, density)
+            val scale = alaiStrategy.scale(layer)
+            val rot = alaiStrategy.rotation(layer)
+            val alpha = alaiStrategy.alpha(layer)
+            val blur = alaiStrategy.blurPx(layer, density)
+
+            if (isActive) {
+                val speedX = if (vertical) fromSpeedCross else fromSpeedPrimary
+                val speedY = if (vertical) fromSpeedPrimary else fromSpeedCross
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_X, tx, AlaiWidgetStackPhysics.FLIP_TRANSLATION, speedX)
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_Y, ty, AlaiWidgetStackPhysics.FLIP_TRANSLATION, speedY)
+                animateAlaiSpring(v, DynamicAnimation.ALPHA, alpha, AlaiWidgetStackPhysics.FLIP_ALPHA)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_X, scale, AlaiWidgetStackPhysics.FLIP_SCALE)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_Y, scale, AlaiWidgetStackPhysics.FLIP_SCALE)
+                animateAlaiSpring(v, DynamicAnimation.ROTATION, rot, AlaiWidgetStackPhysics.FLIP_ROTATION_BLUR)
+                applyChildBlurDelayed(v, blur, AlaiWidgetStackPhysics.FLIP_ROTATION_BLUR.delayMs)
+            } else {
+                val spec = AlaiWidgetStackPhysics.NON_ACTIVE_SETTLE
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_X, tx, spec)
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_Y, ty, spec)
+                animateAlaiSpring(v, DynamicAnimation.ALPHA, alpha, spec)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_X, scale, spec)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_Y, scale, spec)
+                animateAlaiSpring(v, DynamicAnimation.ROTATION, rot, spec)
+                applyChildBlur(v, blur)
+            }
+        }
+    }
+
+    private fun scheduleAutoCollapse() {
+        removeCallbacks(autoCollapseRunnable)
+        if (isAttachedToWindow && isAlaiWidgetStack && childViews.size > 1) {
+            postDelayed(autoCollapseRunnable, AlaiWidgetStackPhysics.AUTO_COLLAPSE_DELAY_MS)
+        }
+    }
+
+    private fun collapseAlaiFan(animated: Boolean) {
+        if (!isAlaiWidgetStack) return
+        isStackFanned = false
+        alaiSwipeCount = 0
+        translationZ = 0f
+        if (!animated) {
+            applyAlaiRestState(fanned = false)
+            return
+        }
+        val count = childViews.size
+        val spec = AlaiWidgetStackPhysics.NON_ACTIVE_SETTLE
+        for (i in 0 until count) {
+            val v = childViews[i]
+            val layer = (i - currentPage + count) % count
+            if (layer == 0) {
+                v.visibility = VISIBLE
+                v.translationZ = 3f
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_X, 0f, spec)
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_Y, 0f, spec)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_X, 1f, spec)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_Y, 1f, spec)
+                animateAlaiSpring(v, DynamicAnimation.ROTATION, 0f, spec)
+                animateAlaiSpring(v, DynamicAnimation.ALPHA, 1f, spec)
+                applyChildBlur(v, 0f)
+            } else {
+                v.translationZ = 0f
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_X, 0f, spec)
+                animateAlaiSpring(v, DynamicAnimation.TRANSLATION_Y, 0f, spec)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_X, 1f, spec)
+                animateAlaiSpring(v, DynamicAnimation.SCALE_Y, 1f, spec)
+                animateAlaiSpring(v, DynamicAnimation.ROTATION, 0f, spec)
+                animateAlaiSpring(v, DynamicAnimation.ALPHA, 0f, spec)
+                applyChildBlur(v, 0f)
+            }
+        }
+    }
+
+    private fun applyAlaiRestState(fanned: Boolean) {
+        val density = resources.displayMetrics.density
+        val count = childViews.size
+        for (i in 0 until count) {
+            val v = childViews[i]
+            val layer = (i - currentPage + count) % count
+            if (layer == 0) {
+                v.visibility = VISIBLE
+                v.translationZ = 3f
+                v.translationX = 0f
+                v.translationY = 0f
+                v.scaleX = 1f
+                v.scaleY = 1f
+                v.rotation = 0f
+                v.alpha = 1f
+                applyChildBlur(v, 0f)
+            } else if (fanned && layer < 3) {
+                v.visibility = VISIBLE
+                v.translationZ = (3 - layer).toFloat()
+                v.translationX = alaiStrategy.offsetX(layer, v.measuredWidth, density)
+                v.translationY = alaiStrategy.offsetY(layer, density)
+                v.scaleX = alaiStrategy.scale(layer)
+                v.scaleY = alaiStrategy.scale(layer)
+                v.rotation = alaiStrategy.rotation(layer)
+                v.alpha = alaiStrategy.alpha(layer)
+                applyChildBlur(v, alaiStrategy.blurPx(layer, density))
+            } else {
+                v.visibility = INVISIBLE
+                v.translationZ = 0f
+                v.translationX = 0f
+                v.translationY = 0f
+                v.scaleX = 1f
+                v.scaleY = 1f
+                v.rotation = 0f
+                v.alpha = 0f
+                applyChildBlur(v, 0f)
+            }
+        }
+    }
+
+    private fun animateAlaiSpring(
+        view: View,
+        property: DynamicAnimation.ViewProperty,
+        target: Float,
+        spec: AlaiWidgetStackPhysics.SpringSpec,
+        startVelocity: Float = 0f,
+    ) {
+        val key = Pair(view, property)
+        val launch = Runnable {
+            alaiSprings.remove(key)?.cancel()
+            val anim = SpringAnimation(view, property).apply {
+                spring = SpringForce(target).apply {
+                    stiffness = spec.stiffness
+                    dampingRatio = spec.dampingRatio
+                }
+                if (startVelocity != 0f) {
+                    setStartVelocity(startVelocity)
+                }
+                if (property === DynamicAnimation.ALPHA) {
+                    minimumVisibleChange = 0.01f
+                } else if (property === DynamicAnimation.SCALE_X || property === DynamicAnimation.SCALE_Y) {
+                    minimumVisibleChange = 0.004f
+                } else if (property === DynamicAnimation.ROTATION) {
+                    minimumVisibleChange = 0.1f
+                }
+                addEndListener { _, _, _, _ -> alaiSprings.remove(key) }
+            }
+            alaiSprings[key] = anim
+            anim.start()
+        }
+        if (spec.delayMs > 0L) {
+            alaiDelayedRuns.add(launch)
+            postDelayed(launch, spec.delayMs)
+        } else {
+            launch.run()
+        }
+    }
+
+    private fun applyChildBlur(view: View, radiusPx: Float) {
+        if (radiusPx > 0.5f) {
+            val clamped = radiusPx.coerceIn(0.5f, AlaiWidgetStackPhysics.MAX_BLUR_RADIUS)
+            view.setRenderEffect(RenderEffect.createBlurEffect(clamped, clamped, Shader.TileMode.CLAMP))
+        } else {
+            view.setRenderEffect(null)
+        }
+    }
+
+    private fun applyChildBlurDelayed(view: View, radiusPx: Float, delayMs: Long) {
+        if (delayMs <= 0L) {
+            applyChildBlur(view, radiusPx)
+            return
+        }
+        val task = Runnable { applyChildBlur(view, radiusPx) }
+        alaiDelayedRuns.add(task)
+        postDelayed(task, delayMs)
+    }
+
+    private fun cancelAlaiDelayedRuns() {
+        for (r in alaiDelayedRuns) {
+            removeCallbacks(r)
+        }
+        alaiDelayedRuns.clear()
+    }
+
+    private fun cancelAlaiSpringsFor(view: View) {
+        val iter = alaiSprings.entries.iterator()
+        while (iter.hasNext()) {
+            val e = iter.next()
+            if (e.key.first === view) {
+                e.value.cancel()
+                iter.remove()
+            }
+        }
+    }
+
+    private fun cancelAlaiAnimations() {
+        removeCallbacks(autoCollapseRunnable)
+        cancelAlaiDelayedRuns()
+        for (anim in alaiSprings.values) {
+            anim.cancel()
+        }
+        alaiSprings.clear()
+    }
+
     fun snapToPage(targetPage: Int, animated: Boolean = true, velocity: Float = 0f) {
+        cancelAlaiAnimations()
         snapAnimator?.cancel()
         val clampedPage = targetPage.coerceIn(0, max(0, childViews.size - 1))
         val extent = pageExtent()
+
+        if (isAlaiWidgetStack) {
+            val oldTop = childViews.getOrNull(currentPage)
+            currentPage = clampedPage
+            currentScroll = clampedPage * extent
+            stackInfo?.currentIndex = currentPage
+            if (!animated || extent <= 0f) {
+                applyAlaiRestState(fanned = false)
+            } else {
+                showPageIndicator()
+                isStackFanned = true
+                settleAlaiLayers(
+                    activeView = oldTop,
+                    fromSpeedPrimary = velocity * AlaiWidgetStackPhysics.FLIP_VEL_PRIMARY_SCALE,
+                    fromSpeedCross = 0f,
+                    vertical = usesVerticalAxis(),
+                )
+                scheduleAutoCollapse()
+                schedulePageIndicatorDim()
+            }
+            invalidate()
+            return
+        }
 
         if (!animated || extent <= 0f) {
             currentPage = clampedPage
@@ -946,6 +1639,31 @@ class WidgetStackView @JvmOverloads constructor(
         if (extent <= 0f) return
 
         val density = resources.displayMetrics.density
+        if (isAlaiWidgetStack) {
+            // Alai vertical dot indicator (pa_indicator_dot_size=5dp, margin=8dp, pad=8dp)
+            val dotSize = AlaiWidgetStackPhysics.INDICATOR_DOT_SIZE_DP * density
+            val dotRadius = dotSize / 2f
+            val dotGap = AlaiWidgetStackPhysics.INDICATOR_DOT_MARGIN_DP * density
+            val slotStep = dotSize + dotGap
+            val totalSpan = (count - 1) * slotStep
+            val pad = AlaiWidgetStackPhysics.INDICATOR_PAD_DP * density
+            val centerX = width - pad - dotRadius
+            val startY = (height - totalSpan) / 2f
+            val layerAlpha = (pageIndicatorAlpha * 255).toInt().coerceIn(0, 255)
+            val bounds = RectF(
+                centerX - dotRadius - 2f,
+                startY - dotRadius - 2f,
+                centerX + dotRadius + 2f,
+                startY + totalSpan + dotRadius + 2f,
+            )
+            val layer = canvas.saveLayerAlpha(bounds, layerAlpha)
+            for (i in 0 until count) {
+                val cy = startY + i * slotStep
+                canvas.drawCircle(centerX, cy, dotRadius, if (i == currentPage) activeDotPaint else inactiveDotPaint)
+            }
+            canvas.restoreToCount(layer)
+            return
+        }
         val dotRadius = 3f * density
         val slotSpacing = 14f * density
         val activeLength = 14f * density

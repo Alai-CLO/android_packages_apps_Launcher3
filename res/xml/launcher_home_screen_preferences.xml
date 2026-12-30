@@ -846,6 +846,14 @@
             android:persistent="true"
             launcher:iconSpaceReserved="false" />
 
+        <SwitchPreferenceCompat
+            android:key="pref_alai_widget_stack"
+            android:title="@string/alai_widget_stack_title"
+            android:summary="@string/alai_widget_stack_summary"
+            android:defaultValue="false"
+            android:persistent="true"
+            launcher:iconSpaceReserved="false" />
+
     </PreferenceCategory>
 
     <PreferenceCategory

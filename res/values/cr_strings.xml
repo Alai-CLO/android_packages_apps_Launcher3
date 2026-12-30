@@ -860,6 +860,9 @@
 
     <!-- Widget stack One UI sheet -->
     <string name="edit_widget_stack">Edit stack</string>
+    <string name="expand_widget_stack">Expand stack</string>
+    <string name="widget_stack_done">Done</string>
+    <string name="widget_stack_remove_confirm">Remove this widget from the stack?</string>
     <string name="widget_stack_count">%1$d / %2$d widgets</string>
     <string name="widget_stack_active">Active</string>
     <string name="widget_stack_add">+ Add</string>
@@ -888,6 +891,8 @@
     <string name="widget_clear_background_summary">Make widget backgrounds transparent</string>
     <string name="free_widget_resize_title">Free widget resizing</string>
     <string name="free_widget_resize_summary">Resize any widget to any size, ignoring the limits set by its app</string>
+    <string name="alai_widget_stack_title">Alai widget stack</string>
+    <string name="alai_widget_stack_summary">Enable 2D card swipe physics, fanned blur layers and fullscreen arrange view</string>
 
     <string name="notification_dot_avatar_title">Sender avatar</string>
     <string name="notification_dot_avatar_desc">Show sender picture inside notification dots</string>
