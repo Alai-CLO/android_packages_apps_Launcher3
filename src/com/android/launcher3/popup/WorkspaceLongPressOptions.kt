@@ -199,8 +199,12 @@ object WorkspaceLongPressOptions {
                 .putExtra(EXTRA_WALLPAPER_OFFSET, launcher.workspace.wallpaperOffsetForCenterPage)
                 .putExtra(EXTRA_WALLPAPER_LAUNCH_SOURCE, "app_launched_launcher")
                 .putExtra(EXTRA_WALLPAPER_FLAVOR, "focus_wallpaper")
-        val isGoogleWpInstalled = Utils.isPackageInstalled(v.context, GOOGLE_WP_PKG)
-        val pickerPackage = if (isGoogleWpInstalled) GOOGLE_WP_PKG else DEFAULT_WP_PKG
+        val pickerPackage =
+            when {
+                Utils.isPackageInstalled(v.context, DEFAULT_WP_PKG) -> DEFAULT_WP_PKG
+                Utils.isPackageInstalled(v.context, GOOGLE_WP_PKG) -> GOOGLE_WP_PKG
+                else -> null
+            }
         if (!TextUtils.isEmpty(pickerPackage)) {
             intent.setPackage(pickerPackage)
         }
