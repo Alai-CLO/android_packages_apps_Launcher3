@@ -24,6 +24,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 
 object MediaCardSource {
@@ -51,12 +52,31 @@ object MediaCardSource {
     private val provider = MediaWidgetProvider()
     private var context: Context? = null
     private var isPlaying = false
+    @Volatile private var dirty = false
 
     private val publish = Runnable {
         val appContext = context ?: return@Runnable
+        if (!isInteractive(appContext)) {
+            dirty = true
+            return@Runnable
+        }
         CARD_EXECUTOR.execute {
             state = controller?.let { readState(appContext, it) }
             provider.updateAll(appContext)
+        }
+    }
+
+    private fun isInteractive(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive != false
+
+    fun onScreenOn(context: Context) {
+        if (this.context == null || !dirty) return
+        dirty = false
+        val manager = context.getSystemService(MediaSessionManager::class.java)
+        if (manager != null) {
+            updateSessions(getActiveSessions(manager))
+        } else {
+            schedulePublish()
         }
     }
 
@@ -103,6 +123,7 @@ object MediaCardSource {
         controller?.unregisterCallback(controllerCallback)
         controller = null
         isPlaying = false
+        dirty = false
         state = null
         this.context = null
     }

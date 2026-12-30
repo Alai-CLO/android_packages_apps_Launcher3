@@ -24,6 +24,7 @@ import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
@@ -73,6 +74,9 @@ public class QuickspaceController implements OmniJawsClient.OmniJawsObserver,
     private volatile boolean mDestroyed = false;
 
     private static final long PSA_UPDATE_DELAY_MS = 3 * 60 * 1000;
+    private static final long WEATHER_STALE_MS = 15 * 60 * 1000L;
+
+    private volatile long mLastWeatherUpdateElapsedMs = 0L;
 
     private final Handler mHandler = MAIN_EXECUTOR.getHandler();
     private final Handler mBgHandler = UI_HELPER_EXECUTOR.getHandler();
@@ -132,6 +136,7 @@ public class QuickspaceController implements OmniJawsClient.OmniJawsObserver,
                     if (mDestroyed || client != mWeatherClient) return;
                     final OmniJawsClient.WeatherInfo info = client.getWeatherInfo();
                     mWeatherInfo = info;
+                    mLastWeatherUpdateElapsedMs = SystemClock.elapsedRealtime();
                     if (info != null) {
                         mConditionImage = client.getWeatherConditionImage(mAppContext, info.conditionCode);
                     } else {
@@ -250,7 +255,11 @@ public class QuickspaceController implements OmniJawsClient.OmniJawsObserver,
                 mWeatherClient.addObserver(mAppContext, this);
                 mOmniRegistered = true;
             }
-            queryAndUpdateWeather();
+            long now = SystemClock.elapsedRealtime();
+            if (mWeatherInfo == null || mLastWeatherUpdateElapsedMs == 0L
+                    || now - mLastWeatherUpdateElapsedMs >= WEATHER_STALE_MS) {
+                queryAndUpdateWeather();
+            }
         } catch (Exception e) {
             Log.e(TAG, "Error adding OmniJaws", e);
         }
@@ -519,7 +528,21 @@ public class QuickspaceController implements OmniJawsClient.OmniJawsObserver,
             } catch (Exception e) {
                 Log.e(TAG, "Error pausing Seraphix", e);
             }
+        } else if (mProvider == WeatherProvider.OMNIJAWS) {
+            unregisterOmniObserverOnly();
         }
+    }
+
+    private void unregisterOmniObserverOnly() {
+        try {
+            if (mOmniRegistered && mWeatherClient != null) {
+                mWeatherClient.removeObserver(mAppContext, this);
+                mOmniRegistered = false;
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error pausing OmniJaws", e);
+        }
+        mBgHandler.removeCallbacks(mWeatherRunnable);
     }
 
     public void onResume() {

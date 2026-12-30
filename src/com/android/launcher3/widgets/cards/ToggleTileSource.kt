@@ -18,6 +18,7 @@ package com.android.launcher3.widgets.cards
 
 import android.content.Context
 import android.os.Bundle
+import android.os.PowerManager
 import com.android.axion.platform.AxPlatformClient
 import com.android.launcher3.R
 import java.util.concurrent.ConcurrentHashMap
@@ -31,6 +32,16 @@ object ToggleTileSource {
     private val provider = ToggleTileWidgetProvider()
     private val states = ConcurrentHashMap<String, Bundle>()
     private var context: Context? = null
+    @Volatile private var dirty = false
+
+    private fun isInteractive(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive != false
+
+    fun onScreenOn(context: Context) {
+        if (this.context == null || !dirty) return
+        dirty = false
+        provider.refresh(context)
+    }
 
     private val icons =
         linkedMapOf(
@@ -94,7 +105,13 @@ object ToggleTileSource {
                 val wasKnown = states.put(key, state) != null
                 if (wasKnown && wasActive == isActive(key)) return
                 val context = context ?: return
-                if (key in ToggleTileWidgetProvider.getFeatures(context)) provider.refresh(context)
+                if (key in ToggleTileWidgetProvider.getFeatures(context)) {
+                    if (!isInteractive(context)) {
+                        dirty = true
+                    } else {
+                        provider.refresh(context)
+                    }
+                }
             }
         }
 
@@ -109,6 +126,7 @@ object ToggleTileSource {
     fun stop() {
         if (context == null) return
         context = null
+        dirty = false
         AxPlatformClient.getInstance().removeListener(listener)
         states.clear()
     }

@@ -27,6 +27,7 @@ import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
@@ -49,6 +50,12 @@ import com.android.launcher3.widgets.cards.CardWidgetMonitor
 object WidgetRefreshReceiver : BroadcastReceiver() {
 
     private const val MOBILE_DATA_SETTING = "mobile_data"
+    private const val DIRTY_BATTERY = 1
+    private const val DIRTY_WIFI = 2
+    private const val DIRTY_BT = 4
+    private const val DIRTY_DATA = 8
+
+    @Volatile private var dirtyMask = 0
 
     private val components = listOf(
         BatteryWidgetProvider::class.java,
@@ -62,7 +69,13 @@ object WidgetRefreshReceiver : BroadcastReceiver() {
 
     private val mobileDataObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            appContext?.let { DataToggleWidgetProvider.refresh(it) }
+            appContext?.let { ctx ->
+                if (!isInteractive(ctx)) {
+                    dirtyMask = dirtyMask or DIRTY_DATA
+                } else {
+                    DataToggleWidgetProvider.refresh(ctx)
+                }
+            }
         }
     }
 
@@ -83,6 +96,8 @@ object WidgetRefreshReceiver : BroadcastReceiver() {
         this.appContext = appContext
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(ConnectivityManager.CONNECTIVITY_ACTION)
@@ -140,6 +155,7 @@ object WidgetRefreshReceiver : BroadcastReceiver() {
         if (isInUse(appContext)) return
         appContext.unregisterReceiver(this)
         appContext.contentResolver.unregisterContentObserver(mobileDataObserver)
+        dirtyMask = 0
         registered = false
     }
 
@@ -152,7 +168,28 @@ object WidgetRefreshReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val appContext = context.applicationContext
-        when (intent.action) {
+        val action = intent.action ?: return
+        if (action == Intent.ACTION_SCREEN_OFF) {
+            return
+        }
+        if (action == Intent.ACTION_SCREEN_ON) {
+            flushDirty(appContext)
+            return
+        }
+        if (!isInteractive(appContext)) {
+            when (action) {
+                Intent.ACTION_BATTERY_CHANGED -> dirtyMask = dirtyMask or DIRTY_BATTERY
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> dirtyMask = dirtyMask or DIRTY_WIFI
+                BluetoothAdapter.ACTION_STATE_CHANGED -> dirtyMask = dirtyMask or DIRTY_BT
+                ConnectivityManager.CONNECTIVITY_ACTION -> dirtyMask = dirtyMask or DIRTY_DATA
+                TelephonyManager.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED -> {
+                    onDataSimChanged(appContext)
+                    dirtyMask = dirtyMask or DIRTY_DATA
+                }
+            }
+            return
+        }
+        when (action) {
             Intent.ACTION_BATTERY_CHANGED ->
                 UI_HELPER_EXECUTOR.execute { BatteryWidgetProvider.refresh(appContext) }
             WifiManager.WIFI_STATE_CHANGED_ACTION -> WifiWidgetProvider.refresh(appContext)
@@ -164,6 +201,20 @@ object WidgetRefreshReceiver : BroadcastReceiver() {
                 DataToggleWidgetProvider.refresh(appContext)
             }
         }
+    }
+
+    private fun isInteractive(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive != false
+
+    private fun flushDirty(appContext: Context) {
+        val mask = dirtyMask
+        dirtyMask = 0
+        if ((mask and DIRTY_BATTERY) != 0) {
+            UI_HELPER_EXECUTOR.execute { BatteryWidgetProvider.refresh(appContext) }
+        }
+        if ((mask and DIRTY_WIFI) != 0) WifiWidgetProvider.refresh(appContext)
+        if ((mask and DIRTY_BT) != 0) BluetoothToggleWidgetProvider.refresh(appContext)
+        if ((mask and DIRTY_DATA) != 0) DataToggleWidgetProvider.refresh(appContext)
     }
 
     /** Refreshes every Rising widget. */

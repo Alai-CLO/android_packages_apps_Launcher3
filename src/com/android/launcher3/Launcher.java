@@ -1209,6 +1209,7 @@ public class Launcher extends StatefulActivity<LauncherState>
         InteractionBoost.request(500);
         TraceHelper.INSTANCE.beginSection(ON_RESUME_EVT);
         super.onResume();
+        com.android.launcher3.notification.NotificationListener.setHomeResumed(true);
         if (mQuickSpace != null) {
             mQuickSpace.onResume();
         }
@@ -1232,6 +1233,7 @@ public class Launcher extends StatefulActivity<LauncherState>
         ItemInstallQueue.INSTANCE.get(this).pauseModelPush(FLAG_ACTIVITY_PAUSED);
 
         super.onPause();
+        com.android.launcher3.notification.NotificationListener.setHomeResumed(false);
         mLauncherUiState.setIsResumedActivity(false);
         mDragController.cancelDrag();
         mLastTouchUpTime = -1;

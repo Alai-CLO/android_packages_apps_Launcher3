@@ -33,7 +33,7 @@ object StepTracker : SensorEventListener {
     private const val KEY_DAY = "steps_day"
     private const val KEY_RAW = "steps_raw"
     private const val KEY_STEPS = "steps_today"
-    private const val REPORT_LATENCY_US = 2_000_000
+    private const val REPORT_LATENCY_US = 60_000_000
     private const val PUBLISH_DELAY_MS = 1_000L
 
     private val handler = Handler(Looper.getMainLooper())
@@ -41,6 +41,8 @@ object StepTracker : SensorEventListener {
     private var context: Context? = null
 
     private var publishedSteps = -1
+    @Volatile private var pendingRaw = -1L
+    @Volatile private var pendingDay = -1L
 
     private val publish = Runnable { context?.let(::refreshIfChanged) }
 
@@ -80,27 +82,42 @@ object StepTracker : SensorEventListener {
 
     fun stop() {
         val context = context ?: return
+        persistPending(context)
         context.getSystemService(SensorManager::class.java)?.unregisterListener(this)
         handler.removeCallbacks(publish)
         CardWidgetPrefs.get(context).edit().remove(KEY_RAW).apply()
+        pendingRaw = -1L
+        pendingDay = -1L
         this.context = null
     }
 
-    fun getSteps(context: Context): Int {
-        val prefs = CardWidgetPrefs.get(context)
-        return if (prefs.getLong(KEY_DAY, -1) == LocalDate.now().toEpochDay()) {
-            prefs.getInt(KEY_STEPS, 0)
-        } else {
-            0
+    fun onScreenOn(context: Context) {
+        if (this.context != null) {
+            context.getSystemService(SensorManager::class.java)?.flush(this)
         }
+        persistPending(context)
+        refreshIfChanged(context)
     }
 
-    override fun onSensorChanged(event: SensorEvent) {
-        val context = context ?: return
+    fun flush(context: Context) {
+        if (this.context != null) {
+            context.getSystemService(SensorManager::class.java)?.flush(this)
+        }
+        persistPending(context)
+    }
+
+    private fun persistPending(context: Context) {
+        val raw = pendingRaw
+        val day = pendingDay
+        if (raw < 0L || day < 0L) return
+        pendingRaw = -1L
+        pendingDay = -1L
+        applyReading(context, raw, day)
+    }
+
+    private fun applyReading(context: Context, raw: Long, today: Long) {
         val prefs = CardWidgetPrefs.get(context)
-        val raw = event.values[0].toLong()
         val lastRaw = prefs.getLong(KEY_RAW, -1)
-        val today = LocalDate.now().toEpochDay()
         val sameDay = prefs.getLong(KEY_DAY, -1) == today
         val delta =
             when {
@@ -116,10 +133,29 @@ object StepTracker : SensorEventListener {
             .putLong(KEY_RAW, raw)
             .putInt(KEY_STEPS, steps)
             .apply()
-        if (
-            context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
-                !handler.hasCallbacks(publish)
-        ) {
+    }
+
+    fun getSteps(context: Context): Int {
+        val prefs = CardWidgetPrefs.get(context)
+        return if (prefs.getLong(KEY_DAY, -1) == LocalDate.now().toEpochDay()) {
+            prefs.getInt(KEY_STEPS, 0)
+        } else {
+            0
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val context = context ?: return
+        val raw = event.values[0].toLong()
+        val today = LocalDate.now().toEpochDay()
+        if (context.getSystemService(PowerManager::class.java)?.isInteractive != true) {
+            pendingRaw = raw
+            pendingDay = today
+            return
+        }
+        persistPending(context)
+        applyReading(context, raw, today)
+        if (!handler.hasCallbacks(publish)) {
             handler.postDelayed(publish, PUBLISH_DELAY_MS)
         }
     }

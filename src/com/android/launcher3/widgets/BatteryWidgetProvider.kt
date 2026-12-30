@@ -29,6 +29,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.os.BatteryManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.widget.RemoteViews
@@ -64,14 +65,24 @@ class BatteryWidgetProvider : BaseWidgetProvider() {
         val batteryIntent = context.registerReceiver(
             null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
         )
-        val stateKey = listOf(
-            batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
-            batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1),
-            batteryIntent?.getIntExtra("max_charging_current", -1),
-        ).joinToString()
-        if (!force && stateKey == lastStateKey) return
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+        val currentBucket = if (charging) {
+            (batteryIntent?.getIntExtra("max_charging_current", -1) ?: -1) / 100
+        } else {
+            0
+        }
+        val stateKey = "$level|$status|$currentBucket"
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val screenTimeStale = !charging &&
+            (lastScreenTimeQueryElapsedMs == 0L ||
+                nowElapsed - lastScreenTimeQueryElapsedMs >= SCREEN_TIME_CACHE_MS)
+        if (!force && stateKey == lastStateKey && !screenTimeStale) return
         lastStateKey = stateKey
-        val batteryInfo = getBatteryInfo(context, batteryIntent)
+        val batteryInfo = getBatteryInfo(context, batteryIntent, force = force)
+        if (!force && batteryInfo == lastDisplayedText) return
+        lastDisplayedText = batteryInfo
         val deviceName = Build.MODEL
         val remoteViews = RemoteViews(context.packageName, getLayoutId()).apply {
             setTextViewText(R.id.batteryLevel, batteryInfo)
@@ -88,7 +99,11 @@ class BatteryWidgetProvider : BaseWidgetProvider() {
         appWidgetIds.forEach { appWidgetManager.updateAppWidget(it, remoteViews) }
     }
 
-    private fun getBatteryInfo(context: Context, batteryIntent: Intent?): String {
+    private fun getBatteryInfo(
+        context: Context,
+        batteryIntent: Intent?,
+        force: Boolean,
+    ): String {
         val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val batteryLevel = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val currentCharging = batteryIntent?.getIntExtra("max_charging_current", -1) ?: -1
@@ -104,7 +119,19 @@ class BatteryWidgetProvider : BaseWidgetProvider() {
         }
         // Screen time is only meaningful when the usage access app op was granted, otherwise
         // the widget would show a misleading "0 H 0".
-        val screenTime = screenTimeProvider.queryScreenTime(context) ?: return "$batteryLevel%"
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val screenTime = if (
+            force ||
+                lastScreenTimeQueryElapsedMs == 0L ||
+                nowElapsed - lastScreenTimeQueryElapsedMs >= SCREEN_TIME_CACHE_MS
+        ) {
+            val queried = screenTimeProvider.queryScreenTime(context)
+            lastScreenTimeMs = queried
+            lastScreenTimeQueryElapsedMs = nowElapsed
+            queried
+        } else {
+            lastScreenTimeMs
+        } ?: return "$batteryLevel%"
         return "$batteryLevel% - ${formatScreenTime(screenTime / 60_000)}"
     }
 
@@ -118,8 +145,16 @@ class BatteryWidgetProvider : BaseWidgetProvider() {
     }
 
     companion object {
+        private const val SCREEN_TIME_CACHE_MS = 60_000L
+
         @Volatile
         private var lastStateKey: String? = null
+        @Volatile
+        private var lastDisplayedText: String? = null
+        @Volatile
+        private var lastScreenTimeMs: Long? = null
+        @Volatile
+        private var lastScreenTimeQueryElapsedMs: Long = 0L
 
         private val screenTimeProvider = ScreenTimeWidgetProvider()
 

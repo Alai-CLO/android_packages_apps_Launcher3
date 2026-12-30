@@ -24,6 +24,7 @@ import android.database.ContentObserver
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
 import com.android.launcher3.util.Executors.MAIN_EXECUTOR
@@ -61,16 +62,25 @@ object CardWidgetMonitor : BroadcastReceiver() {
     private val handler = Handler(Looper.getMainLooper())
     private var registeredActions = emptySet<String>()
     private var calendarContext: Context? = null
+    private var calendarDirty = false
 
     private val calendarRefresh = Runnable { calendarContext?.let(dateProvider::refresh) }
 
     private val calendarObserver =
         object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) {
+                val ctx = calendarContext ?: return
+                if (!isInteractive(ctx)) {
+                    calendarDirty = true
+                    return
+                }
                 handler.removeCallbacks(calendarRefresh)
                 handler.postDelayed(calendarRefresh, CALENDAR_REFRESH_DELAY_MS)
             }
         }
+
+    private fun isInteractive(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive != false
 
     fun sync(context: Context, refresh: Boolean = false) {
         val appContext = context.applicationContext
@@ -99,7 +109,13 @@ object CardWidgetMonitor : BroadcastReceiver() {
             actions += Intent.ACTION_TIME_CHANGED
             actions += Intent.ACTION_TIMEZONE_CHANGED
         }
-        if (dateProvider in used || screenTimeProvider in used || pedometerProvider in used) {
+        if (
+            dateProvider in used ||
+                screenTimeProvider in used ||
+                pedometerProvider in used ||
+                mediaProvider in used ||
+                toggleProvider in used
+        ) {
             actions += Intent.ACTION_SCREEN_ON
         }
         if (ringerProvider in used) {
@@ -141,6 +157,7 @@ object CardWidgetMonitor : BroadcastReceiver() {
         } else {
             context.contentResolver.unregisterContentObserver(calendarObserver)
             handler.removeCallbacks(calendarRefresh)
+            calendarDirty = false
             calendarContext = null
         }
     }
@@ -154,12 +171,16 @@ object CardWidgetMonitor : BroadcastReceiver() {
                 yearProvider.refresh(context)
                 countdownProvider.refresh(context)
                 screenTimeProvider.refresh(context)
+                StepTracker.flush(context)
                 pedometerProvider.refresh(context)
             }
             Intent.ACTION_SCREEN_ON -> {
+                calendarDirty = false
                 dateProvider.refresh(context)
                 screenTimeProvider.refresh(context)
-                StepTracker.refreshIfChanged(context)
+                MediaCardSource.onScreenOn(context)
+                ToggleTileSource.onScreenOn(context)
+                StepTracker.onScreenOn(context)
             }
             AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION -> ringerProvider.refresh(context)
         }

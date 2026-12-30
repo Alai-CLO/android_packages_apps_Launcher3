@@ -30,6 +30,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Message;
+import android.os.PowerManager;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
@@ -84,6 +85,18 @@ public class NotificationListener extends NotificationListenerService {
     private static final Set<NotificationsChangedListener> sNotificationsListeners =
             new CopyOnWriteArraySet<>();
     private static volatile NotificationListener sConnectedInstance;
+    private static volatile boolean sHomeResumed = false;
+
+    public static void setHomeResumed(boolean resumed) {
+        sHomeResumed = resumed;
+        if (!resumed) return;
+        NotificationListener instance = sConnectedInstance;
+        if (instance != null && instance.mAvatarsDirty && instance.mAvatarEnabled) {
+            instance.mAvatarsDirty = false;
+            instance.mWorkerHandler.removeMessages(MSG_REFRESH_AVATARS);
+            instance.mWorkerHandler.obtainMessage(MSG_REFRESH_AVATARS).sendToTarget();
+        }
+    }
 
     public static void addNotificationsChangedListener(Context context,
             NotificationsChangedListener listener) {
@@ -130,6 +143,13 @@ public class NotificationListener extends NotificationListenerService {
     private @Nullable SafeCloseable mSettingCacheSafeCloseable;
     private SharedPreferences.OnSharedPreferenceChangeListener mAvatarPrefListener;
     private volatile boolean mAvatarEnabled = false;
+    private volatile boolean mAvatarsDirty = false;
+
+    private boolean canDecodeAvatars() {
+        if (!mAvatarEnabled || !sHomeResumed) return false;
+        PowerManager pm = getSystemService(PowerManager.class);
+        return pm == null || pm.isInteractive();
+    }
 
     public NotificationListener() {
         mWorkerHandler = new Handler(UI_HELPER_EXECUTOR.getLooper(), this::handleWorkerMessage);
@@ -141,8 +161,12 @@ public class NotificationListener extends NotificationListenerService {
                 StatusBarNotification sbn = (StatusBarNotification) message.obj;
                 dispatchNotifications(listener -> listener.onNotificationPosted(sbn));
                 if (notificationIsValidForUI(sbn)) {
-                    boolean avatarChanged = mAvatarEnabled
-                            && NotificationDotAvatarCache.update(this, sbn);
+                    boolean avatarChanged = false;
+                    if (canDecodeAvatars()) {
+                        avatarChanged = NotificationDotAvatarCache.update(this, sbn);
+                    } else if (mAvatarEnabled) {
+                        mAvatarsDirty = true;
+                    }
                     handleNotificationPosted(sbn, avatarChanged);
                 } else {
                     NotificationDotAvatarCache.remove(sbn.getKey());
@@ -172,7 +196,13 @@ public class NotificationListener extends NotificationListenerService {
                 dispatchNotifications(listener -> listener.onNotificationsFullRefresh(notifications));
                 List<StatusBarNotification> validNotifications = notifications.stream()
                         .filter(this::notificationIsValidForUI).toList();
-                boolean avatarsChanged = syncAvatars(validNotifications);
+                boolean avatarsChanged = false;
+                if (canDecodeAvatars()) {
+                    mAvatarsDirty = false;
+                    avatarsChanged = syncAvatars(validNotifications);
+                } else if (mAvatarEnabled) {
+                    mAvatarsDirty = true;
+                }
                 handleNotificationFullRefresh(validNotifications, avatarsChanged);
                 return true;
             }
@@ -185,9 +215,11 @@ public class NotificationListener extends NotificationListenerService {
             }
             case MSG_REFRESH_AVATARS: {
                 if (!mIsConnected || !mAvatarEnabled) {
+                    mAvatarsDirty = false;
                     NotificationDotAvatarCache.clear();
                     return true;
                 }
+                mAvatarsDirty = false;
                 List<StatusBarNotification> validNotifications = Arrays.stream(
                         getActiveNotificationsSafely(null))
                         .filter(this::notificationIsValidForUI).toList();
