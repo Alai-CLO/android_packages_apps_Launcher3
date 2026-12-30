@@ -37,6 +37,7 @@
     <dimen name="all_apps_search_bar_height">55dp</dimen>
     <dimen name="compact_search_bar_width">125dp</dimen>
     <dimen name="compact_search_bar_height">36dp</dimen>
+    <dimen name="compact_search_bar_bottom_space">14dp</dimen>
     <dimen name="compact_search_bar_icon_size">20dp</dimen>
     <dimen name="compact_search_bar_icon_end_gap">10dp</dimen>
     <dimen name="compact_search_bar_icon_text_gap">4dp</dimen>

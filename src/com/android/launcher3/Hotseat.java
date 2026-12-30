@@ -437,7 +437,7 @@ public class Hotseat extends CellLayout implements Insettable {
         Rect padding = grid.getHotseatLayoutPadding(getContext());
         if (isCompactSearchBarEnabled() && !grid.isVerticalBarLayout()) {
             int compactQsbHeight = getCompactQsbHeight(grid);
-            int compactSearchSpace = compactQsbHeight + grid.getHotseatProfile().getQsbSpace();
+            int compactSearchSpace = compactQsbHeight + getCompactQsbSpace(grid);
             lp.height += compactSearchSpace;
             padding.top += compactSearchSpace;
         }
@@ -1011,6 +1011,14 @@ public class Hotseat extends CellLayout implements Insettable {
             return qsbHeight;
         }
         return getResources().getDimensionPixelSize(R.dimen.compact_search_bar_height);
+    }
+
+    private int getCompactQsbSpace(DeviceProfile dp) {
+        int qsbSpace = dp.getHotseatProfile().getQsbSpace();
+        if (qsbSpace > 0) {
+            return qsbSpace;
+        }
+        return getResources().getDimensionPixelSize(R.dimen.compact_search_bar_bottom_space);
     }
 
     public boolean isSearchPillPageIndicatorEnabled() {
