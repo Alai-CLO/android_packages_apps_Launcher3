@@ -4,7 +4,9 @@
  */
 package com.android.launcher3.touch;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Handler;
@@ -19,8 +21,6 @@ import com.android.launcher3.Launcher;
 import com.android.launcher3.LauncherPrefChangeListener;
 import com.android.launcher3.LauncherPrefs;
 import com.android.launcher3.LauncherState;
-import com.android.launcher3.parallelspace.ParallelSpaceAuthActivity;
-import com.android.launcher3.parallelspace.ParallelSpaceManager;
 import com.android.launcher3.util.TouchController;
 
 /**
@@ -34,6 +34,10 @@ public class PinchToEditModeTouchController implements TouchController {
     private static final float PINCH_IN_RATIO = 0.88f;
     private static final float PINCH_OUT_RATIO = 1.15f;
     private static final float MIN_SPAN_DELTA_DP = 32f;
+    private static final String PARALLEL_SPACE_SETTING_ENABLED = "parallel_space_enabled";
+    private static final String PARALLEL_SPACE_PACKAGE = "com.alai.parallelspace";
+    private static final String ACTION_PARALLEL_SPACE_OPEN =
+            "com.alai.action.PARALLEL_SPACE_OPEN";
 
     private final Launcher mLauncher;
     private final Context mAppContext;
@@ -56,7 +60,7 @@ public class PinchToEditModeTouchController implements TouchController {
         mMinSpanDeltaPx = MIN_SPAN_DELTA_DP * launcher.getResources().getDisplayMetrics().density;
         mPrefKey = LauncherPrefs.PINCH_TO_EDIT_HOME.getSharedPrefKey();
         mPinchEnabled = LauncherPrefs.PINCH_TO_EDIT_HOME.get(mAppContext);
-        mParallelSpaceEnabled = ParallelSpaceManager.isEnabled(mAppContext);
+        mParallelSpaceEnabled = isParallelSpaceEnabled(mAppContext);
         mPrefListener = key -> {
             if (mPrefKey.equals(key)) {
                 mPinchEnabled = LauncherPrefs.PINCH_TO_EDIT_HOME.get(mAppContext);
@@ -65,7 +69,7 @@ public class PinchToEditModeTouchController implements TouchController {
         mParallelSpaceObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange, Uri uri) {
-                mParallelSpaceEnabled = ParallelSpaceManager.isEnabled(mAppContext);
+                mParallelSpaceEnabled = isParallelSpaceEnabled(mAppContext);
             }
         };
 
@@ -95,12 +99,12 @@ public class PinchToEditModeTouchController implements TouchController {
             mPinchEnabled = LauncherPrefs.PINCH_TO_EDIT_HOME.get(mAppContext);
             try {
                 mAppContext.getContentResolver().registerContentObserver(
-                        Settings.Secure.getUriFor(ParallelSpaceManager.SETTING_ENABLED),
+                        Settings.Secure.getUriFor(PARALLEL_SPACE_SETTING_ENABLED),
                         false,
                         mParallelSpaceObserver);
             } catch (Exception ignored) {
             }
-            mParallelSpaceEnabled = ParallelSpaceManager.isEnabled(mAppContext);
+            mParallelSpaceEnabled = isParallelSpaceEnabled(mAppContext);
             mPrefListenerRegistered = true;
         }
     }
@@ -213,7 +217,7 @@ public class PinchToEditModeTouchController implements TouchController {
             mLauncher.getWorkspace().performHapticFeedback(
                     HapticFeedbackConstants.LONG_PRESS,
                     HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
-            ParallelSpaceAuthActivity.launch(mLauncher, ParallelSpaceAuthActivity.ACTION_OPEN_SPACE);
+            launchParallelSpace();
             return true;
         }
         return false;
@@ -240,6 +244,24 @@ public class PinchToEditModeTouchController implements TouchController {
         final float dx = ev.getX(0) - ev.getX(1);
         final float dy = ev.getY(0) - ev.getY(1);
         return (float) Math.hypot(dx, dy);
+    }
+
+    private void launchParallelSpace() {
+        Intent intent = new Intent(ACTION_PARALLEL_SPACE_OPEN)
+                .setPackage(PARALLEL_SPACE_PACKAGE);
+        try {
+            mLauncher.startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+        }
+    }
+
+    private static boolean isParallelSpaceEnabled(Context context) {
+        try {
+            return Settings.Secure.getInt(
+                    context.getContentResolver(), PARALLEL_SPACE_SETTING_ENABLED, 0) == 1;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private void reset() {

@@ -73,7 +73,6 @@ import com.android.launcher3.icons.LauncherIcons;
 import com.android.launcher3.logging.StatsLogManager;
 import com.android.launcher3.model.data.AppInfo;
 import com.android.launcher3.model.data.PrivateSpaceInstallAppButtonInfo;
-import com.android.launcher3.parallelspace.ParallelSpaceManager;
 import com.android.launcher3.pm.UserCache;
 import com.android.launcher3.util.ApiWrapper;
 import com.android.launcher3.util.LooperExecutor;
@@ -217,8 +216,13 @@ public class PrivateProfileManager extends UserProfileManager {
 
     /** Whether private profile should be hidden on Launcher. */
     public boolean isPrivateSpaceHidden() {
-        if (ParallelSpaceManager.isEnabled(mAllApps.getContext())) {
-            return true;
+        try {
+            if (android.provider.Settings.Secure.getInt(
+                    mAllApps.getContext().getContentResolver(),
+                    "parallel_space_enabled", 0) == 1) {
+                return true;
+            }
+        } catch (Exception ignored) {
         }
         return getCurrentState() == STATE_DISABLED && SettingsCache.INSTANCE
                 .get(mAllApps.getContext()).getValue(PRIVATE_SPACE_HIDE_WHEN_LOCKED_URI);
