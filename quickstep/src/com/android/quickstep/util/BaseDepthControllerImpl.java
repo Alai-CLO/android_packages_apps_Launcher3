@@ -148,6 +148,8 @@ public class BaseDepthControllerImpl<
      * Last blur value, in pixels, that was applied.
      */
     protected int mCurrentBlur;
+    private boolean mPrevOpaque;
+    private boolean mHasAppliedSurfaceState;
     /**
      * If we requested early wake-up offsets to SurfaceFlinger.
      */
@@ -342,9 +344,23 @@ public class BaseDepthControllerImpl<
             }
             return;
         }
+        boolean wantsEarlyWakeUp = blurAmount > 0 && blurAmount < 1;
+        if (!applyImmediately && mHasAppliedSurfaceState
+                && newBlur == previousBlur
+                && isSurfaceOpaque == mPrevOpaque
+                && wantsEarlyWakeUp == mInEarlyWakeUp) {
+            if (newBlur > 0) {
+                onDepthAndBlurApplied();
+            }
+            return;
+        }
         mCurrentBlur = newBlur;
-        Log.v(TAG, "Applying blur: " + mCurrentBlur + " to " + blurSurface + " applyImmediately: "
-                + applyImmediately);
+        mPrevOpaque = isSurfaceOpaque;
+        mHasAppliedSurfaceState = true;
+        if (DEBUG) {
+            Log.v(TAG, "Applying blur: " + mCurrentBlur + " to " + blurSurface + " applyImmediately: "
+                    + applyImmediately);
+        }
 
         if (surfaceTransaction == null) {
             surfaceTransaction = new SurfaceTransaction();
@@ -355,7 +371,6 @@ public class BaseDepthControllerImpl<
                 .setOpaque(isSurfaceOpaque);
         // Set early wake-up flags when we know we're executing an expensive operation, this way
         // SurfaceFlinger will adjust its internal offsets to avoid jank.
-        boolean wantsEarlyWakeUp = blurAmount > 0 && blurAmount < 1;
         if (wantsEarlyWakeUp && !mInEarlyWakeUp) {
             setEarlyWakeup(surfaceTransaction.getTransaction(), true);
         } else if (!wantsEarlyWakeUp && mInEarlyWakeUp) {
@@ -452,6 +467,7 @@ public class BaseDepthControllerImpl<
             boolean applyImmediately = mBaseSurfaceOverride != null && baseSurfaceOverride == null
                     && !applyOnDraw;
             mBaseSurfaceOverride = baseSurfaceOverride;
+            mHasAppliedSurfaceState = false;
             if (DEBUG) {
                 Log.d(TAG, "setBaseSurfaceOverride: applying blur behind leash " + baseSurfaceOverride);
             }
@@ -501,6 +517,7 @@ public class BaseDepthControllerImpl<
     protected void setBaseSurface(SurfaceControl baseSurface) {
         if (mBaseSurface != baseSurface || mWaitingOnSurfaceValidity) {
             mBaseSurface = baseSurface;
+            mHasAppliedSurfaceState = false;
             if (DEBUG) {
                 Log.d(TAG, "setSurface:\n\tmWaitingOnSurfaceValidity: " + mWaitingOnSurfaceValidity
                         + "\n\tmBaseSurface: " + mBaseSurface);

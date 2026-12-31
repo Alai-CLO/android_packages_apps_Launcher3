@@ -19,17 +19,23 @@ package com.android.launcher3.statehandlers
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.util.Log
+import android.view.View
 import androidx.annotation.VisibleForTesting
 import com.android.launcher3.Flags
 import com.android.launcher3.LauncherState
 import com.android.launcher3.uioverrides.QuickstepLauncher
 import com.android.launcher3.util.ListenableRef
+import java.util.WeakHashMap
 
 /** Controls blur and wallpaper zoom, for the Launcher surface only. */
 class LauncherDepthController(
     private val launcher: QuickstepLauncher,
     blurState: ListenableRef<Boolean>,
 ) : DepthController<LauncherState, QuickstepLauncher>(launcher, blurState) {
+
+    private var lastBlurEffectRadius = 0
+    private var lastBlurEffect: RenderEffect? = null
+    private val lastAppliedEffects = WeakHashMap<View, RenderEffect?>()
 
     override fun shouldBlur(): Boolean {
         return super.shouldBlur() && !Flags.allAppsSurface()
@@ -45,6 +51,7 @@ class LauncherDepthController(
     fun blurWorkspaceDepthTargets(): Boolean {
         if (Flags.allAppsSurface() || mWorkspaceBlurOverrideActive) {
             // AllApps is in a separate layer, or an active gesture owns the workspace RenderEffect.
+            lastAppliedEffects.clear()
             return false
         }
         val stateManager = launcher.stateManager
@@ -59,22 +66,40 @@ class LauncherDepthController(
                 stateManager.currentStableState.shouldBlurWorkspace(launcher, targetState)
 
         val blurEffect =
-            if (shouldBlurWorkspace && mCurrentBlur > 0)
-                RenderEffect.createBlurEffect(
-                    mCurrentBlur.toFloat(),
-                    mCurrentBlur.toFloat(),
-                    Shader.TileMode.DECAL,
-                ) // If blur is not desired, clear the blur effect from the depth targets.
-            else null
-        Log.d(
-            TAG,
-            "shouldBlurWorkspace: $shouldBlurWorkspace" +
-                " targetState: $targetState" +
-                " currentStableState: ${stateManager.currentStableState}" +
-                " mCurrentBlur: $mCurrentBlur" +
-                " mLauncher.getDepthBlurTargets(): ${launcher.depthBlurTargets}",
-        )
-        launcher.depthBlurTargets.forEach { it.setRenderEffect(blurEffect) }
+            if (shouldBlurWorkspace && mCurrentBlur > 0) {
+                if (lastBlurEffect == null || lastBlurEffectRadius != mCurrentBlur) {
+                    lastBlurEffectRadius = mCurrentBlur
+                    lastBlurEffect =
+                        RenderEffect.createBlurEffect(
+                            mCurrentBlur.toFloat(),
+                            mCurrentBlur.toFloat(),
+                            Shader.TileMode.DECAL,
+                        )
+                }
+                lastBlurEffect
+            } else {
+                null
+            }
+        if (DEBUG) {
+            Log.d(
+                TAG,
+                "shouldBlurWorkspace: $shouldBlurWorkspace" +
+                    " targetState: $targetState" +
+                    " currentStableState: ${stateManager.currentStableState}" +
+                    " mCurrentBlur: $mCurrentBlur" +
+                    " mLauncher.getDepthBlurTargets(): ${launcher.depthBlurTargets}",
+            )
+        }
+        launcher.depthBlurTargets.forEach { target ->
+            if (lastAppliedEffects[target] !== blurEffect) {
+                lastAppliedEffects[target] = blurEffect
+                target.setRenderEffect(blurEffect)
+            }
+        }
         return shouldBlurWorkspace
+    }
+
+    private companion object {
+        const val DEBUG = false
     }
 }

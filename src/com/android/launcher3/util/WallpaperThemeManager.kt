@@ -47,8 +47,10 @@ class WallpaperThemeManager(private val activity: Activity) :
     override fun onActivitySaveInstanceState(activity: Activity, bundle: Bundle) =
         bundle.putBoolean(RUNTIME_STATE_RECREATE_TO_UPDATE_THEME, recreateToUpdateTheme)
 
-    override fun onActivityDestroyed(unused: Activity) =
+    override fun onActivityDestroyed(unused: Activity) {
         WallpaperColorHints.get(activity).unregisterOnColorsChangedListener(this)
+        activity.unregisterComponentCallbacks(this)
+    }
 
     override fun onConfigurationChanged(config: Configuration) = updateTheme()
 

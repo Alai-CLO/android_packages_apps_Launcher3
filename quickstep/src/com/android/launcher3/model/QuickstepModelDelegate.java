@@ -172,31 +172,35 @@ public class QuickstepModelDelegate extends ModelDelegate {
             prefs.put(LAST_SNAPSHOT_TIME_MILLIS, now);
         }
 
-        var displayListenable = DisplayController.INSTANCE.get(mContext).getListenable();
-        if (displayListenable != null) {
-            mLastNightMode = (mContext.getResources().getConfiguration().uiMode
-                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                    == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-            mDisplayInfoChangeListener = displayListenable.forEach(MODEL_EXECUTOR, info -> {
-                boolean night = (mContext.getResources().getConfiguration().uiMode
+        if (mActive && mDisplayInfoChangeListener == null) {
+            var displayListenable = DisplayController.INSTANCE.get(mContext).getListenable();
+            if (displayListenable != null) {
+                mLastNightMode = (mContext.getResources().getConfiguration().uiMode
                         & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                         == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-                if (night != mLastNightMode) {
-                    mLastNightMode = night;
-                    Log.d(TAG, "onDisplayInfoChanged nightMode=" + mLastNightMode);
-                    LauncherAppState.getInstance(mContext).getIconCache().clearDb();
-                    mModel.forceReload("nightMode");
-                }
-                return null;
-            });
+                mDisplayInfoChangeListener = displayListenable.forEach(MODEL_EXECUTOR, info -> {
+                    boolean night = (mContext.getResources().getConfiguration().uiMode
+                            & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+                    if (night != mLastNightMode) {
+                        mLastNightMode = night;
+                        Log.d(TAG, "onDisplayInfoChanged nightMode=" + mLastNightMode);
+                        LauncherAppState.getInstance(mContext).getIconCache().clearDb();
+                        mModel.forceReload("nightMode");
+                    }
+                    return null;
+                });
+            }
         }
-        mOverlayChangeReceiver = new SimpleBroadcastReceiver(mContext, MODEL_EXECUTOR, intent -> {
-            Log.d(TAG, "Overlay changed, clearing icon cache");
-            LauncherAppState.getInstance(mContext).getIconCache().clearDb();
-            mModel.forceReload("overlayChanged");
-        });
-        mOverlayChangeReceiver.register(SimpleBroadcastReceiver.Companion.packageFilter(
-                "android", "android.intent.action.OVERLAY_CHANGED"));
+        if (mActive && mOverlayChangeReceiver == null) {
+            mOverlayChangeReceiver = new SimpleBroadcastReceiver(mContext, MODEL_EXECUTOR, intent -> {
+                Log.d(TAG, "Overlay changed, clearing icon cache");
+                LauncherAppState.getInstance(mContext).getIconCache().clearDb();
+                mModel.forceReload("overlayChanged");
+            });
+            mOverlayChangeReceiver.register(SimpleBroadcastReceiver.Companion.packageFilter(
+                    "android", "android.intent.action.OVERLAY_CHANGED"));
+        }
 
         registerSnapshotLoggingCallback();
     }
