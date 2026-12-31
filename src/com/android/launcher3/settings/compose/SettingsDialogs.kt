@@ -16,17 +16,21 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
@@ -38,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,7 +53,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -98,18 +106,32 @@ internal fun SettingsDialog(pref: Preference, onDismiss: () -> Unit) {
                         stringResource(R.string.remove_all_views_from_home_screen_desc)
                     else -> pref.summary?.toString().orEmpty()
                 }
+            val colors = MaterialTheme.colorScheme
             AlertDialog(
                 onDismissRequest = onDismiss,
+                shape = RoundedCornerShape(18.dp),
+                containerColor = colors.surfaceContainerLow,
+                titleContentColor = colors.onSurface,
+                textContentColor = colors.onSurfaceVariant,
                 title = {
                     Text(
                         pref.title.toString(),
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        style =
+                            MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 18.sp,
+                            ),
                     )
                 },
-                text = { Text(message) },
+                text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
                 confirmButton = {
                     Button(
-                        shapes = ButtonDefaults.shapes(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
+                            ),
                         onClick = {
                             when {
                                 pref is NotificationDotsPreference ->
@@ -135,11 +157,23 @@ internal fun SettingsDialog(pref: Preference, onDismiss: () -> Unit) {
                             onDismiss()
                         },
                     ) {
-                        Text(stringResource(android.R.string.ok))
+                        Text(
+                            stringResource(android.R.string.ok),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                        )
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(
+                        onClick = onDismiss,
+                        colors =
+                            ButtonDefaults.textButtonColors(
+                                contentColor = colors.onSurfaceVariant
+                            ),
+                    ) {
                         Text(stringResource(android.R.string.cancel))
                     }
                 },
@@ -154,13 +188,36 @@ private fun Sheet(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = isSystemInDarkTheme()
+    val blurEnabled = LocalHomeSettingsBlurEnabled.current
+    val sheetContainer =
+        if (blurEnabled) {
+            if (isDark) Color(0xFF111318).copy(alpha = 0.78f)
+            else Color(0xFFFFFFFF).copy(alpha = 0.82f)
+        } else colors.surfaceContainerLow
+    val sheetScrim =
+        if (blurEnabled) {
+            if (isDark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.14f)
+        } else {
+            if (isDark) Color.Black.copy(alpha = 0.52f) else Color.Black.copy(alpha = 0.32f)
+        }
+    val topSheen =
+        if (blurEnabled) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = if (isDark) 0.06f else 0.30f),
+                    Color.Transparent,
+                )
+            )
+        } else null
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val contentMotionScheme = MaterialTheme.motionScheme
     val sheetMotionScheme =
         remember(contentMotionScheme) {
             object : MotionScheme by contentMotionScheme {
                 override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> =
-                    tween(durationMillis = 300)
+                    tween(durationMillis = 220)
             }
         }
     val scope = rememberCoroutineScope()
@@ -174,24 +231,60 @@ private fun Sheet(
             }
         }
     }
+    val sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     MaterialTheme(motionScheme = sheetMotionScheme) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             modifier =
                 Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
             sheetState = state,
+            shape = sheetShape,
+            containerColor = sheetContainer,
+            contentColor = colors.onSurface,
+            scrimColor = sheetScrim,
+            tonalElevation = 0.dp,
+            dragHandle = null,
         ) {
+            ApplyHomeSheetBlur(isDark = isDark, blurEnabled = blurEnabled)
             CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 MaterialTheme(motionScheme = contentMotionScheme) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)
-                    ) {
-                        Text(
-                            title,
-                            style = MaterialTheme.typography.headlineSmallEmphasized,
-                            modifier = Modifier.padding(bottom = 20.dp),
+                    Box(Modifier.fillMaxWidth()) {
+                        if (topSheen != null) {
+                            Box(Modifier.fillMaxWidth().height(48.dp).background(topSheen))
+                        }
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .height(1.dp)
+                                .background(
+                                    if (blurEnabled && isDark) Color.White.copy(alpha = 0.12f)
+                                    else colors.outlineVariant
+                                )
                         )
-                        content(dismiss)
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .padding(top = 10.dp, bottom = 24.dp)
+                        ) {
+                            Box(
+                                Modifier.align(Alignment.CenterHorizontally)
+                                    .padding(bottom = 16.dp)
+                                    .width(40.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(colors.onSurfaceVariant.copy(alpha = 0.35f))
+                            )
+                            Text(
+                                title,
+                                style =
+                                    MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 18.sp,
+                                    ),
+                                color = colors.onSurface,
+                                modifier = Modifier.padding(bottom = 14.dp),
+                            )
+                            content(dismiss)
+                        }
                     }
                 }
             }
@@ -208,17 +301,25 @@ private fun ChoiceSheet(
     onSelect: (String) -> Unit,
 ) {
     Sheet(title, onDismiss) { dismiss ->
+        val colors = MaterialTheme.colorScheme
+        val blurEnabled = LocalHomeSettingsBlurEnabled.current
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            items(options, key = { it.first }) { (value, label) ->
+            itemsIndexed(options, key = { _, it -> it.first }) { index, (value, label) ->
                 val checked = selected == value
+                val first = index == 0
+                val last = index == options.lastIndex
+                val rowColor =
+                    when {
+                        checked -> colors.surfaceContainerHigh.copy(alpha = if (blurEnabled) 0.72f else 1f)
+                        else -> colors.surfaceContainerLow.copy(alpha = if (blurEnabled) 0.45f else 1f)
+                    }
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color =
-                        if (checked) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.commandGroupSlice(first, last, 14.dp),
+                    shape = commandGroupedShape(first, last, 14.dp),
+                    color = rowColor,
                 ) {
                     Row(
                         Modifier.fillMaxWidth()
@@ -230,16 +331,20 @@ private fun ChoiceSheet(
                                     dismiss()
                                 },
                             )
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        RadioButton(checked, onClick = null)
+                        RadioButton(checked, onClick = null, colors = settingsRadioColors())
                         Text(
                             label,
                             style =
-                                if (checked) MaterialTheme.typography.titleMediumEmphasized
-                                else MaterialTheme.typography.bodyLarge,
+                                if (checked) {
+                                    MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                } else MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurface,
                         )
                     }
                 }
@@ -247,6 +352,7 @@ private fun ChoiceSheet(
         }
         TextButton(
             onClick = dismiss,
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
             modifier = Modifier.align(Alignment.End).padding(top = 12.dp),
         ) {
             Text(stringResource(android.R.string.cancel))
@@ -285,20 +391,34 @@ private fun SearchWidgetSheet(pref: SearchProviderPreference, onDismiss: () -> U
     val choices = options
     val selected = DockSearchWidgetHelper.getSelectedProviderFlattened(context)
     Sheet(stringResource(R.string.dock_search_widget_picker_title), onDismiss) { dismiss ->
+        val colors = MaterialTheme.colorScheme
+        val blurEnabled = LocalHomeSettingsBlurEnabled.current
         if (choices == null) {
             LoadingIndicator(Modifier.align(Alignment.CenterHorizontally).padding(32.dp))
         } else {
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(choices, key = { it.value }) { choice ->
+                itemsIndexed(choices, key = { _, it -> it.value }) { _, choice ->
                     val checked = selected == choice.value
                     Surface(
-                        shape = MaterialTheme.shapes.large,
+                        shape = RoundedCornerShape(14.dp),
                         color =
-                            if (checked) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            if (checked) {
+                                colors.surfaceContainerHigh.copy(
+                                    alpha = if (blurEnabled) 0.78f else 1f
+                                )
+                            } else {
+                                colors.surfaceContainerLow.copy(
+                                    alpha = if (blurEnabled) 0.50f else 1f
+                                )
+                            },
+                        border =
+                            BorderStroke(
+                                if (checked) 1.5.dp else 1.dp,
+                                if (checked) colors.primary else colors.outlineVariant,
+                            ),
                     ) {
                         Column(
                             Modifier.fillMaxWidth()
@@ -326,19 +446,23 @@ private fun SearchWidgetSheet(pref: SearchProviderPreference, onDismiss: () -> U
                                         dismiss()
                                     },
                                 )
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             DockSearchWidgetPreview(choice.info)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                RadioButton(checked, onClick = null)
+                                RadioButton(checked, onClick = null, colors = settingsRadioColors())
                                 Text(
                                     choice.label,
                                     Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    style =
+                                        MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                    color = colors.onSurface,
                                 )
                             }
                         }
@@ -348,6 +472,7 @@ private fun SearchWidgetSheet(pref: SearchProviderPreference, onDismiss: () -> U
         }
         TextButton(
             onClick = dismiss,
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
             modifier = Modifier.align(Alignment.End).padding(top = 12.dp),
         ) {
             Text(stringResource(android.R.string.cancel))
@@ -380,15 +505,17 @@ private fun ColorSheet(pref: ColorPreference, onDismiss: () -> Unit) {
         if (sync) syncHsv(value)
     }
     Sheet(pref.title.toString(), onDismiss) { dismiss ->
+        val colors = MaterialTheme.colorScheme
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 Modifier.fillMaxWidth()
-                    .height(80.dp)
-                    .clip(MaterialTheme.shapes.large)
+                    .height(72.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(color))
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
             )
             OutlinedTextField(
                 value = hex,
@@ -400,32 +527,56 @@ private fun ColorSheet(pref: ColorPreference, onDismiss: () -> Unit) {
                     }
                 },
                 label = { Text(stringResource(R.string.color_picker_hex)) },
-                prefix = { Text("#") },
+                prefix = { Text("#", fontFamily = FontFamily.Monospace) },
+                textStyle =
+                    MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 isError = !valid,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
+                shape = RoundedCornerShape(12.dp),
+                colors =
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.surfaceContainerLow,
+                        unfocusedContainerColor = colors.surfaceContainerLow,
+                        focusedTextColor = colors.onSurface,
+                        unfocusedTextColor = colors.onSurface,
+                        cursorColor = colors.primary,
+                        focusedBorderColor = colors.outline,
+                        unfocusedBorderColor = colors.outlineVariant,
+                    ),
             )
-            Row(
-                Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement =
-                    Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            Surface(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceContainerHigh,
+                border = BorderStroke(1.dp, colors.outlineVariant),
             ) {
-                listOf(R.string.color_picker_rgb, R.string.color_picker_hsb).forEachIndexed {
-                    index,
-                    label ->
-                    ToggleButton(
-                        checked = hsb == (index == 1),
-                        onCheckedChange = { hsb = index == 1 },
-                        shapes =
-                            if (index == 0) ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            else ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                        modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-                    ) {
-                        Text(
-                            stringResource(label),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                        )
+                Row(Modifier.fillMaxWidth().padding(3.dp)) {
+                    listOf(R.string.color_picker_rgb, R.string.color_picker_hsb).forEachIndexed {
+                        index,
+                        label ->
+                        val selected = hsb == (index == 1)
+                        Box(
+                            Modifier.weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) colors.primary else Color.Transparent)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { hsb = index == 1 },
+                                )
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                stringResource(label),
+                                style =
+                                    MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -484,18 +635,31 @@ private fun ColorSheet(pref: ColorPreference, onDismiss: () -> Unit) {
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
         ) {
-            TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) }
+            TextButton(
+                onClick = dismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
+            ) {
+                Text(stringResource(android.R.string.cancel))
+            }
             Button(
-                shapes = ButtonDefaults.shapes(),
+                shape = RoundedCornerShape(10.dp),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
                 enabled = valid,
                 onClick = {
                     pref.commitValue(color)
                     dismiss()
                 },
             ) {
-                Text(stringResource(android.R.string.ok))
+                Text(
+                    stringResource(android.R.string.ok),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
             }
         }
     }
@@ -503,18 +667,26 @@ private fun ColorSheet(pref: ColorPreference, onDismiss: () -> Unit) {
 
 @Composable
 private fun ColorChannel(label: String, value: Float, max: Float, onChange: (Float) -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             Text(
                 value.roundToInt().toString(),
-                style = MaterialTheme.typography.labelLargeEmphasized,
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                color = colors.onSurface,
             )
         }
         Slider(
             value = value.coerceIn(0f, max),
             onValueChange = onChange,
             valueRange = 0f..max,
+            colors = settingsSliderColors(),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         )
     }
@@ -558,20 +730,26 @@ private fun SearchOrderSheet(pref: SearchSectionOrderPreference, onDismiss: () -
         }
     }
     Sheet(pref.title.toString(), onDismiss) { dismiss ->
+        val colors = MaterialTheme.colorScheme
+        val blurEnabled = LocalHomeSettingsBlurEnabled.current
         LazyColumn(
             state = state,
             modifier = Modifier.weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            items(order, key = { it }) { section ->
-                val index = order.indexOf(section)
+            itemsIndexed(order, key = { _, it -> it }) { index, section ->
                 val label = UniversalSearchResults.getSectionTitle(context, section).toString()
                 val dragging = dragged == section
+                val first = index == 0
+                val last = index == order.lastIndex
                 val spatial =
                     MaterialTheme.motionScheme.defaultSpatialSpec<
                         androidx.compose.ui.unit.IntOffset
                     >()
-                Surface(
+                val rowShape =
+                    if (dragging) RoundedCornerShape(14.dp)
+                    else commandGroupedShape(first, last, 14.dp)
+                val rowModifier =
                     Modifier.fillMaxWidth()
                         .zIndex(if (dragging) 1f else 0f)
                         .animateItem(placementSpec = if (dragging) null else spatial)
@@ -582,35 +760,49 @@ private fun SearchOrderSheet(pref: SearchSectionOrderPreference, onDismiss: () -
                                         (state.layoutInfo.visibleItemsInfo
                                             .find { it.key == section }
                                             ?.offset ?: 0)
-                        },
-                    shape = MaterialTheme.shapes.medium,
+                        }
+                        .let {
+                            if (dragging) it else it.commandGroupSlice(first, last, 14.dp)
+                        }
+                Surface(
+                    rowModifier,
+                    shape = rowShape,
+                    border = if (dragging) BorderStroke(1.dp, colors.primary) else null,
                     color =
-                        if (dragging) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        if (dragging) colors.surfaceContainerHigh
+                        else colors.surfaceContainerLow.copy(alpha = if (blurEnabled) 0.50f else 1f),
                 ) {
                     Row(
-                        Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 64.dp),
+                        Modifier.padding(start = 14.dp, end = 4.dp).heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            label,
+                            Modifier.weight(1f),
+                            style =
+                                MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                            color = colors.onSurface,
+                        )
                         IconButton(
-                            shapes = IconButtonDefaults.shapes(),
                             enabled = index > 0,
                             onClick = { move(index, index - 1) },
                         ) {
                             Icon(
                                 Icons.Rounded.KeyboardArrowUp,
                                 "$label: ${stringResource(R.string.search_section_order_drag)} ↑",
+                                Modifier.size(18.dp),
                             )
                         }
                         IconButton(
-                            shapes = IconButtonDefaults.shapes(),
                             enabled = index < order.lastIndex,
                             onClick = { move(index, index + 1) },
                         ) {
                             Icon(
                                 Icons.Rounded.KeyboardArrowDown,
                                 "$label: ${stringResource(R.string.search_section_order_drag)} ↓",
+                                Modifier.size(18.dp),
                             )
                         }
                         Box(
@@ -649,6 +841,8 @@ private fun SearchOrderSheet(pref: SearchSectionOrderPreference, onDismiss: () -
                             Icon(
                                 Icons.Rounded.DragHandle,
                                 stringResource(R.string.search_section_order_drag),
+                                Modifier.size(18.dp),
+                                tint = commandSectionLabelColor(),
                             )
                         }
                     }
@@ -660,23 +854,37 @@ private fun SearchOrderSheet(pref: SearchSectionOrderPreference, onDismiss: () -
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         ) {
             TextButton(
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
                 onClick = {
                     LauncherPrefs.get(context).put(LauncherPrefs.SEARCH_SECTION_ORDER, "")
                     dismiss()
-                }
+                },
             ) {
                 Text(stringResource(R.string.search_section_order_reset))
             }
-            TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) }
+            TextButton(
+                onClick = dismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
+            ) {
+                Text(stringResource(android.R.string.cancel))
+            }
             Button(
-                shapes = ButtonDefaults.shapes(),
+                shape = RoundedCornerShape(10.dp),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
                 onClick = {
                     LauncherPrefs.get(context)
                         .put(LauncherPrefs.SEARCH_SECTION_ORDER, order.joinToString(","))
                     dismiss()
                 },
             ) {
-                Text(stringResource(android.R.string.ok))
+                Text(
+                    stringResource(android.R.string.ok),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
             }
         }
     }

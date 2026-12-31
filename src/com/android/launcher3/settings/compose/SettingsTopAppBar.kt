@@ -9,19 +9,22 @@
 
 package com.android.launcher3.settings.compose
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun SettingsTopAppBar(
@@ -30,60 +33,50 @@ internal fun SettingsTopAppBar(
     scrollBehavior: TopAppBarScrollBehavior,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val expandedHeight =
-        with(LocalDensity.current) {
-            maxOf(
-                192.dp,
-                104.dp + MaterialTheme.typography.headlineLargeEmphasized.lineHeight.toDp() * 2,
-            )
-        }
-    Surface(color = MaterialTheme.colorScheme.background) {
+    val colors = MaterialTheme.colorScheme
+    Surface(color = colors.background) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            TwoRowsTopAppBar(
+            TopAppBar(
                 modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth(),
-                title = { expanded ->
+                title = {
                     Text(
                         title,
-                        modifier =
-                            Modifier.semantics { heading() }
-                                .then(
-                                    if (expanded)
-                                        Modifier.padding(horizontal = 12.dp, vertical = 16.dp)
-                                    else Modifier
-                                ),
-                        style =
-                            if (expanded) MaterialTheme.typography.headlineLargeEmphasized
-                            else MaterialTheme.typography.titleLargeEmphasized,
-                        maxLines = if (expanded) 2 else 1,
+                        modifier = Modifier.padding(start = 6.dp).semantics { heading() },
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurface,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 navigationIcon = {
-                    FilledTonalIconButton(
+                    Surface(
                         onClick = onBack,
-                        shapes = IconButtonDefaults.shapes(),
-                        modifier = Modifier.padding(start = 12.dp, end = 8.dp).size(48.dp),
-                        colors =
-                            IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceBright,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ),
+                        shape = RoundedCornerShape(11.dp),
+                        color = colors.surfaceContainerLow,
+                        contentColor = colors.onSurface,
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp).size(40.dp),
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            stringResource(
-                                androidx.appcompat.R.string.abc_action_bar_up_description
-                            ),
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                stringResource(
+                                    androidx.appcompat.R.string.abc_action_bar_up_description
+                                ),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 },
                 actions = actions,
-                collapsedHeight = 72.dp,
-                expandedHeight = expandedHeight,
                 colors =
                     TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.background,
+                        containerColor = colors.background,
+                        scrolledContainerColor = colors.background,
+                        titleContentColor = colors.onSurface,
+                        actionIconContentColor = colors.onSurface,
+                        navigationIconContentColor = colors.onSurface,
                     ),
                 scrollBehavior = scrollBehavior,
             )

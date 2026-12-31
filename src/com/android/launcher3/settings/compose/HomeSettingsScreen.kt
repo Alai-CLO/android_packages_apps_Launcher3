@@ -19,10 +19,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,8 +36,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.preference.*
@@ -123,7 +128,7 @@ internal fun HomeSettingsScreen(fragment: ComposePreferenceFragment) {
         }
     val holder = rememberSaveableStateHolder()
     val title = screen.title?.toString() ?: fragment.requireActivity().title.toString()
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val goBack: () -> Unit = {
         when {
             query.isNotEmpty() -> query = ""
@@ -278,18 +283,19 @@ internal fun HomeSettingsScreen(fragment: ComposePreferenceFragment) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        contentPadding =
+                            PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
                         item("search") {
                             SettingsSearchField(
                                 value = query,
                                 onValueChange = { query = it },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                             )
                         }
                         if (overview && query.isEmpty())
-                            item("preview") { HomeOverview(Modifier.padding(bottom = 20.dp)) }
+                            item("preview") { HomeOverview(Modifier.padding(bottom = 14.dp)) }
                         if (overview && query.isNotBlank() && searchIndex == null) {
                             item("search_loading") {
                                 Box(
@@ -320,7 +326,7 @@ internal fun HomeSettingsScreen(fragment: ComposePreferenceFragment) {
                                     }
                                 },
                                 modifier =
-                                    Modifier.padding(bottom = 6.dp)
+                                    Modifier.padding(bottom = 8.dp)
                                         .animateItem(
                                             fadeInSpec = effects,
                                             fadeOutSpec = effects,
@@ -337,11 +343,14 @@ internal fun HomeSettingsScreen(fragment: ComposePreferenceFragment) {
                         ) { _, row ->
                             if (row.heading) {
                                 Text(
-                                    row.preference.title?.toString().orEmpty(),
-                                    Modifier.padding(start = 16.dp, top = 24.dp, bottom = 10.dp)
+                                    row.preference.title?.toString().orEmpty().uppercase(),
+                                    Modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp)
                                         .semantics { heading() },
-                                    color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    color = commandSectionLabelColor(),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.05.sp,
                                 )
                             } else {
                                 SettingsPreference(
@@ -366,19 +375,42 @@ internal fun HomeSettingsScreen(fragment: ComposePreferenceFragment) {
                                 (!overview || query.isBlank() || searchIndex != null)
                         )
                             item("empty") {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(40.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                Surface(
+                                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border =
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 ) {
-                                    Text(
-                                        entries.size.toString(),
-                                        style = MaterialTheme.typography.headlineLargeEmphasized,
-                                    )
-                                    Text(
-                                        stringResource(R.string.all_apps_search_results),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border =
+                                                BorderStroke(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outlineVariant,
+                                                ),
+                                        ) {
+                                            Text(
+                                                entries.size.toString(),
+                                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                        Text(
+                                            stringResource(R.string.all_apps_search_results),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                     }

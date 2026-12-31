@@ -11,26 +11,25 @@ package com.android.launcher3.settings.compose
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Palette
@@ -61,7 +60,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.preference.ListPreference
 import androidx.preference.TwoStatePreference
@@ -88,33 +90,41 @@ internal fun SettingsSearchField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,
-        shape = CircleShape,
+        shape = RoundedCornerShape(12.dp),
         singleLine = true,
-        placeholder = { Text(stringResource(R.string.label_search)) },
-        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        textStyle = MaterialTheme.typography.bodyMedium,
+        placeholder = {
+            Text(
+                stringResource(R.string.label_search),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
         trailingIcon = {
             if (value.isNotEmpty())
-                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { onValueChange("") }) {
+                IconButton(onClick = { onValueChange("") }) {
                     Icon(
                         Icons.Rounded.Close,
                         stringResource(R.string.widgets_full_sheet_cancel_button_description),
+                        Modifier.size(18.dp),
                     )
                 }
         },
         colors =
             OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.surfaceBright,
-                unfocusedContainerColor = colors.surfaceBright,
+                focusedContainerColor = colors.surfaceContainerLow,
+                unfocusedContainerColor = colors.surfaceContainerLow,
                 focusedTextColor = colors.onSurface,
                 unfocusedTextColor = colors.onSurface,
-                focusedLeadingIconColor = colors.onSurfaceVariant,
+                cursorColor = colors.primary,
+                focusedLeadingIconColor = colors.onSurface,
                 unfocusedLeadingIconColor = colors.onSurfaceVariant,
-                focusedTrailingIconColor = colors.onSurfaceVariant,
+                focusedTrailingIconColor = colors.onSurface,
                 unfocusedTrailingIconColor = colors.onSurfaceVariant,
                 focusedPlaceholderColor = colors.onSurfaceVariant,
                 unfocusedPlaceholderColor = colors.onSurfaceVariant,
-                focusedBorderColor = colors.primary,
-                unfocusedBorderColor = colors.outlineVariant.copy(alpha = 0.7f),
+                focusedBorderColor = colors.outline,
+                unfocusedBorderColor = colors.outlineVariant,
             ),
     )
 }
@@ -122,13 +132,62 @@ internal fun SettingsSearchField(
 @Composable
 internal fun settingsSwitchColors(): SwitchColors {
     val colors = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val offThumb = if (dark) Color(0xFFA0A8BA) else Color(0xFF596170)
     return SwitchDefaults.colors(
-        checkedThumbColor = colors.primary,
-        checkedTrackColor = colors.primaryContainer,
-        checkedIconColor = colors.onPrimary,
-        uncheckedThumbColor = colors.outline,
-        uncheckedTrackColor = colors.surfaceVariant,
-        uncheckedIconColor = colors.onSurfaceVariant,
+        checkedThumbColor = colors.onPrimary,
+        checkedTrackColor = colors.primary,
+        checkedBorderColor = Color.Transparent,
+        checkedIconColor = colors.primary,
+        uncheckedThumbColor = offThumb,
+        uncheckedTrackColor = colors.surfaceContainerHighest,
+        uncheckedBorderColor = colors.outline,
+        uncheckedIconColor = colors.surfaceContainerHighest,
+        disabledCheckedThumbColor = colors.onPrimary.copy(alpha = 0.6f),
+        disabledCheckedTrackColor = colors.primary.copy(alpha = 0.35f),
+        disabledCheckedBorderColor = Color.Transparent,
+        disabledUncheckedThumbColor = offThumb.copy(alpha = 0.45f),
+        disabledUncheckedTrackColor = colors.surfaceContainerHighest.copy(alpha = 0.5f),
+        disabledUncheckedBorderColor = colors.outline.copy(alpha = 0.4f),
+    )
+}
+
+@Composable
+internal fun settingsSliderColors(): SliderColors {
+    val colors = MaterialTheme.colorScheme
+    return SliderDefaults.colors(
+        thumbColor = colors.primary,
+        activeTrackColor = colors.primary,
+        inactiveTrackColor = colors.surfaceContainerHighest,
+        activeTickColor = Color.Transparent,
+        inactiveTickColor = Color.Transparent,
+        disabledThumbColor = colors.onSurfaceVariant.copy(alpha = 0.4f),
+        disabledActiveTrackColor = colors.onSurfaceVariant.copy(alpha = 0.35f),
+        disabledInactiveTrackColor = colors.surfaceContainerHighest.copy(alpha = 0.5f),
+    )
+}
+
+@Composable
+internal fun settingsRadioColors(): RadioButtonColors {
+    val colors = MaterialTheme.colorScheme
+    return RadioButtonDefaults.colors(
+        selectedColor = colors.primary,
+        unselectedColor = colors.outline,
+        disabledSelectedColor = colors.primary.copy(alpha = 0.38f),
+        disabledUnselectedColor = colors.outline.copy(alpha = 0.38f),
+    )
+}
+
+@Composable
+internal fun settingsCheckboxColors(): CheckboxColors {
+    val colors = MaterialTheme.colorScheme
+    return CheckboxDefaults.colors(
+        checkedColor = colors.primary,
+        uncheckedColor = colors.outline,
+        checkmarkColor = colors.onPrimary,
+        disabledCheckedColor = colors.primary.copy(alpha = 0.38f),
+        disabledUncheckedColor = colors.outline.copy(alpha = 0.38f),
+        disabledIndeterminateColor = colors.primary.copy(alpha = 0.38f),
     )
 }
 
@@ -142,36 +201,20 @@ internal fun SettingsPreference(
     onChanged: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
     val pref = row.preference
     val enabled = remember(pref, revision) { pref.isEnabled }
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by
-        animateFloatAsState(
-            if (pressed) 0.985f else 1f,
-            MaterialTheme.motionScheme.fastSpatialSpec(),
-            label = "preference_press",
-        )
-    val corner by
-        animateDpAsState(
-            if (pressed) 18.dp else 28.dp,
-            MaterialTheme.motionScheme.fastSpatialSpec(),
-            label = "preference_shape",
-        )
     val shape =
-        RoundedCornerShape(
-            topStart = if (overview || row.first) corner else 5.dp,
-            topEnd = if (overview || row.first) corner else 5.dp,
-            bottomStart = if (overview || row.last) corner else 5.dp,
-            bottomEnd = if (overview || row.last) corner else 5.dp,
-        )
+        if (overview) RoundedCornerShape(16.dp)
+        else commandGroupedShape(row.first, row.last, 16.dp)
     val color by
         animateColorAsState(
             when {
-                highlighted -> MaterialTheme.colorScheme.tertiaryContainer
-                else -> MaterialTheme.colorScheme.surfaceBright
+                highlighted -> colors.surfaceContainerHigh
+                else -> colors.surfaceContainerLow
             },
-            MaterialTheme.motionScheme.fastEffectsSpec(),
+            tween(180),
             label = "preference_color",
         )
     val title = pref.title?.toString().orEmpty()
@@ -182,14 +225,20 @@ internal fun SettingsPreference(
                     ?: pref.summary?.toString()
             else -> pref.summary?.toString()
         }
+    val surfaceMod =
+        if (overview) {
+            modifier.padding(bottom = 8.dp)
+        } else {
+            modifier.commandGroupSlice(row.first, row.last, 16.dp)
+        }
     Surface(
-        modifier =
-            modifier.padding(bottom = if (overview) 9.dp else 0.dp).graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
+        modifier = surfaceMod,
         shape = shape,
         color = color,
+        border =
+            if (overview) {
+                BorderStroke(1.dp, if (highlighted) colors.primary else colors.outlineVariant)
+            } else null,
     ) {
         when {
             pref is PopupFolderPreviewPreference -> {
@@ -267,43 +316,46 @@ internal fun SettingsPreference(
                     Modifier.fillMaxWidth()
                         .clip(shape)
                         .then(action)
-                        .heightIn(min = if (overview) 104.dp else 76.dp)
-                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                        .heightIn(min = if (overview) 72.dp else 60.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                         .alpha(if (enabled) 1f else 0.38f),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (overview) {
                         val icon = settingsCategoryIcon(pref.key)
-                        Box(
-                            Modifier.size(52.dp)
-                                .background(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                                    RoundedCornerShape(18.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
+                        Surface(
+                            modifier = Modifier.size(36.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.surfaceContainerHigh,
+                            contentColor = colors.onSurface,
                         ) {
-                            Icon(
-                                icon,
-                                null,
-                                Modifier.size(28.dp),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(icon, null, Modifier.size(18.dp))
+                            }
                         }
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (title.isNotEmpty())
                             Text(
                                 title,
                                 style =
-                                    if (overview) MaterialTheme.typography.titleLargeEmphasized
-                                    else MaterialTheme.typography.titleMediumEmphasized,
+                                    if (overview) {
+                                        MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    } else {
+                                        MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    },
+                                color = colors.onSurface,
                             )
                         if (!summary.isNullOrEmpty())
                             Text(
                                 summary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
                             )
                     }
                     when {
@@ -313,24 +365,20 @@ internal fun SettingsPreference(
                                 onCheckedChange = null,
                                 enabled = enabled,
                                 colors = settingsSwitchColors(),
-                                thumbContent =
-                                    if (pref.isChecked) {
-                                        {
-                                            Icon(
-                                                Icons.Rounded.Check,
-                                                null,
-                                                Modifier.size(SwitchDefaults.IconSize),
-                                            )
-                                        }
-                                    } else null,
                             )
                         pref is ColorPreference ->
-                            Box(Modifier.size(32.dp).background(Color(pref.value), CircleShape))
+                            Box(
+                                Modifier.size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(pref.value))
+                                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(8.dp))
+                            )
                         pref.isSelectable ->
                             Icon(
                                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                                tint = commandSectionLabelColor(),
                             )
                     }
                 }
@@ -345,19 +393,24 @@ private fun SliderPreference(pref: CustomSeekBarPreference, revision: Int, onCha
     var value by remember(pref, stored) { mutableFloatStateOf(stored.toFloat()) }
     val enabled = pref.isEnabled
     val title = pref.title?.toString().orEmpty()
+    val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
             .alpha(if (enabled) 1f else 0.38f)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMediumEmphasized)
+            Text(
+                title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
             if (pref.hasDefaultValue())
                 IconButton(
-                    shapes = IconButtonDefaults.shapes(),
                     enabled = enabled && value.roundToInt() != pref.defaultValue,
                     onClick = {
                         pref.commitValue(pref.defaultValue)
@@ -365,7 +418,11 @@ private fun SliderPreference(pref: CustomSeekBarPreference, revision: Int, onCha
                         onChanged()
                     },
                 ) {
-                    Icon(Icons.Rounded.Restore, stringResource(R.string.search_section_order_reset))
+                    Icon(
+                        Icons.Rounded.Restore,
+                        stringResource(R.string.search_section_order_reset),
+                        Modifier.size(18.dp),
+                    )
                 }
         }
         pref.summary
@@ -374,17 +431,16 @@ private fun SliderPreference(pref: CustomSeekBarPreference, revision: Int, onCha
             ?.let {
                 Text(
                     it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                 )
             }
         Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp),
+            Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         ) {
             IconButton(
-                shapes = IconButtonDefaults.shapes(),
                 enabled = enabled && value > pref.min,
                 onClick = {
                     pref.commitValue(value.roundToInt() - pref.interval)
@@ -400,17 +456,27 @@ private fun SliderPreference(pref: CustomSeekBarPreference, revision: Int, onCha
                             (value.roundToInt() - pref.interval).coerceAtLeast(pref.min)
                         ),
                     ),
+                    Modifier.size(18.dp),
                 )
             }
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.surfaceContainerHigh,
+                border = BorderStroke(1.dp, colors.outlineVariant),
+            ) {
                 Text(
                     pref.formatValue(value.roundToInt()),
-                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                    color = colors.onSurface,
                 )
             }
             IconButton(
-                shapes = IconButtonDefaults.shapes(),
                 enabled = enabled && value < pref.max,
                 onClick = {
                     pref.commitValue(value.roundToInt() + pref.interval)
@@ -426,6 +492,7 @@ private fun SliderPreference(pref: CustomSeekBarPreference, revision: Int, onCha
                             (value.roundToInt() + pref.interval).coerceAtMost(pref.max)
                         ),
                     ),
+                    Modifier.size(18.dp),
                 )
             }
         }
@@ -444,6 +511,7 @@ private fun SliderPreference(pref: CustomSeekBarPreference, revision: Int, onCha
             },
             valueRange = pref.min.toFloat()..pref.max.toFloat(),
             enabled = enabled,
+            colors = settingsSliderColors(),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
         )
     }
@@ -466,46 +534,49 @@ private fun StyleChoices(
     kind: String,
     onSelected: (Int) -> Unit,
 ) {
-    Column(Modifier.padding(vertical = 20.dp).alpha(if (enabled) 1f else 0.38f)) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.padding(vertical = 14.dp).alpha(if (enabled) 1f else 0.38f)) {
         Text(
             title,
-            Modifier.padding(horizontal = 20.dp),
-            style = MaterialTheme.typography.titleMediumEmphasized,
+            Modifier.padding(horizontal = 14.dp),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
         )
         LazyRow(
-            Modifier.padding(top = 16.dp).selectableGroup(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            Modifier.padding(top = 12.dp).selectableGroup(),
+            contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             itemsIndexed(labels) { index, label ->
                 val selected = selectedIndex == index
-                val shape by
-                    animateDpAsState(
-                        if (selected) 28.dp else 18.dp,
-                        MaterialTheme.motionScheme.fastSpatialSpec(),
-                        label = "choice_shape",
-                    )
+                val tileShape = RoundedCornerShape(14.dp)
                 val color by
                     animateColorAsState(
-                        if (selected) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        MaterialTheme.motionScheme.fastEffectsSpec(),
+                        if (selected) colors.surfaceContainer else colors.surfaceContainerHigh,
+                        tween(160),
                         label = "choice_color",
                     )
+                val borderColor by
+                    animateColorAsState(
+                        if (selected) colors.primary else colors.outlineVariant,
+                        tween(160),
+                        label = "choice_border",
+                    )
                 Column(
-                    Modifier.width(148.dp)
-                        .clip(RoundedCornerShape(shape))
+                    Modifier.width(142.dp)
+                        .clip(tileShape)
                         .background(color)
+                        .border(if (selected) 1.5.dp else 1.dp, borderColor, tileShape)
                         .selectable(
                             selected,
                             enabled = enabled,
                             role = Role.RadioButton,
                             onClick = { onSelected(index) },
                         )
-                        .padding(14.dp),
+                        .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    LayoutPreview(kind, index, Modifier.fillMaxWidth().height(126.dp))
+                    LayoutPreview(kind, index, Modifier.fillMaxWidth().height(118.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -513,14 +584,19 @@ private fun StyleChoices(
                         RadioButton(
                             selected,
                             onClick = null,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(20.dp),
                             enabled = enabled,
+                            colors = settingsRadioColors(),
                         )
                         Text(
                             label,
                             style =
-                                if (selected) MaterialTheme.typography.labelLargeEmphasized
-                                else MaterialTheme.typography.labelLarge,
+                                if (selected) {
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                } else MaterialTheme.typography.labelMedium,
+                            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -533,12 +609,18 @@ private fun StyleChoices(
 @Composable
 internal fun LayoutPreview(kind: String, variant: Int, modifier: Modifier = Modifier) {
     val ink = MaterialTheme.colorScheme.primary
-    val paper = MaterialTheme.colorScheme.surface
-    val accent = MaterialTheme.colorScheme.tertiaryContainer
+    val paper = MaterialTheme.colorScheme.surfaceContainerLowest
+    val accent = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    val frame = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        drawRoundRect(paper, cornerRadius = CornerRadius(16.dp.toPx()))
+        drawRoundRect(paper, cornerRadius = CornerRadius(12.dp.toPx()))
+        drawRoundRect(
+            frame,
+            cornerRadius = CornerRadius(12.dp.toPx()),
+            style = Stroke(1.dp.toPx()),
+        )
         val margin = w * 0.13f
         fun pill(x: Float, y: Float, width: Float, height: Float, color: Color = ink) {
             drawRoundRect(color, Offset(x, y), Size(width, height), CornerRadius(height / 2))
@@ -906,28 +988,39 @@ internal fun settingsCategoryIcon(key: String?): ImageVector =
 
 @Composable
 internal fun HomeOverview(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
     Surface(
         modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceBright,
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
         Row(
-            Modifier.padding(24.dp),
+            Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Rounded.Home, null, Modifier.size(32.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.home_category_title).uppercase(),
+                    color = commandSectionLabelColor(),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.1.sp,
+                )
                 Text(
                     stringResource(R.string.edit_home_screen),
-                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
                 )
                 Text(
                     stringResource(R.string.derived_app_name),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                 )
             }
-            LayoutPreview("home", 0, Modifier.width(108.dp).height(148.dp))
+            LayoutPreview("home", 0, Modifier.width(88.dp).height(116.dp))
         }
     }
 }
@@ -936,14 +1029,12 @@ internal fun HomeOverview(modifier: Modifier = Modifier) {
 internal fun settingsEntryMotion(): Modifier {
     var entered by rememberSaveable { mutableStateOf(false) }
     val alpha = remember { Animatable(if (entered) 1f else 0f) }
-    val offset = remember { Animatable(if (entered) 0f else 24f) }
-    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val offset = remember { Animatable(if (entered) 0f else 10f) }
     val density = LocalDensity.current.density
     LaunchedEffect(Unit) {
         entered = true
-        launch { alpha.animateTo(1f, effects) }
-        offset.animateTo(0f, spatial)
+        launch { alpha.animateTo(1f, tween(160)) }
+        offset.animateTo(0f, tween(160))
     }
     return Modifier.graphicsLayer {
         this.alpha = alpha.value

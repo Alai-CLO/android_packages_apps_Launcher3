@@ -16,12 +16,14 @@ import android.os.Process
 import android.util.Log
 import android.view.View
 import android.widget.ImageView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
@@ -38,7 +40,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.android.launcher3.InvariantDeviceProfile
 import com.android.launcher3.LauncherAppState
@@ -121,44 +126,81 @@ internal fun IconShapesScreen(onBack: () -> Unit, target: ShapeTarget = ShapeTar
             item("scope") {
                 Text(
                     stringResource(R.string.folder_shape_normal_only),
-                    Modifier.padding(horizontal = 12.dp),
+                    Modifier.padding(start = 6.dp, top = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         item("custom_heading") { ShapeHeading(stringResource(R.string.icon_shape_custom)) }
         custom?.let {
             item(CustomIconShape.KEY) {
-                ShapeOption(it.toModel(), current?.key == CustomIconShape.KEY, target)
+                ShapeOption(
+                    it.toModel(),
+                    current?.key == CustomIconShape.KEY,
+                    target,
+                    first = true,
+                    last = false,
+                )
             }
         }
         item("edit") {
+            val colors = MaterialTheme.colorScheme
+            val first = custom == null
             Surface(
+                modifier = Modifier.commandGroupSlice(first, true, 16.dp),
                 onClick = {
                     context.startActivity(
                         IconShapeSettingsActivity.createEditorIntent(context, target)
                     )
                 },
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceBright,
+                shape = commandGroupedShape(first, true, 16.dp),
+                color = colors.surfaceContainerLow,
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(20.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(if (custom == null) Icons.Rounded.Add else Icons.Rounded.Edit, null)
+                    Surface(
+                        modifier = Modifier.size(34.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        color = colors.surfaceContainerHigh,
+                        contentColor = colors.onSurface,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (custom == null) Icons.Rounded.Add else Icons.Rounded.Edit,
+                                null,
+                                Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     Text(
                         stringResource(
                             if (custom == null) target.customCreate else target.customEdit
-                        )
+                        ),
+                        style =
+                            MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                        color = colors.onSurface,
                     )
                 }
             }
         }
+        val presets = ShapesProvider.iconShapes.toList()
         item("presets_heading") { ShapeHeading(stringResource(R.string.icon_shape_presets)) }
-        item("system_default") { ShapeOption(null, current == null, target) }
-        items(ShapesProvider.iconShapes.toList(), key = { it.key }) { shape ->
-            ShapeOption(shape, current?.key == shape.key, target)
+        item("system_default") {
+            ShapeOption(null, current == null, target, first = true, last = presets.isEmpty())
+        }
+        itemsIndexed(presets, key = { _, it -> it.key }) { index, shape ->
+            ShapeOption(
+                shape,
+                current?.key == shape.key,
+                target,
+                first = false,
+                last = index == presets.lastIndex,
+            )
         }
     }
 }
@@ -166,7 +208,13 @@ internal fun IconShapesScreen(onBack: () -> Unit, target: ShapeTarget = ShapeTar
 @Composable
 private fun CircularExpandedFoldersOption(checked: Boolean) {
     val prefs = LauncherPrefs.get(LocalContext.current)
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceBright) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.padding(bottom = 12.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
         Row(
             Modifier.fillMaxWidth()
                 .toggleable(
@@ -174,19 +222,21 @@ private fun CircularExpandedFoldersOption(checked: Boolean) {
                     role = Role.Switch,
                     onValueChange = { prefs.put(ThemeManager.PREF_CIRCULAR_EXPANDED_FOLDERS, it) },
                 )
-                .padding(20.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     stringResource(R.string.folder_shape_circular_expanded_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style =
+                        MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
                 )
                 Text(
                     stringResource(R.string.folder_shape_circular_expanded_summary),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                 )
             }
             Switch(checked, onCheckedChange = null, colors = settingsSwitchColors())
@@ -195,9 +245,20 @@ private fun CircularExpandedFoldersOption(checked: Boolean) {
 }
 
 @Composable
-private fun ShapeOption(shape: IconShapeModel?, selected: Boolean, target: ShapeTarget) {
+private fun ShapeOption(
+    shape: IconShapeModel?,
+    selected: Boolean,
+    target: ShapeTarget,
+    first: Boolean,
+    last: Boolean,
+) {
     val context = LocalContext.current
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceBright) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.commandGroupSlice(first, last, 16.dp),
+        shape = commandGroupedShape(first, last, 16.dp),
+        color = if (selected) colors.surfaceContainerHigh else colors.surfaceContainerLow,
+    ) {
         Row(
             Modifier.fillMaxWidth()
                 .selectable(
@@ -207,12 +268,22 @@ private fun ShapeOption(shape: IconShapeModel?, selected: Boolean, target: Shape
                         LauncherPrefs.get(context).put(target.shapePref, shape?.key.orEmpty())
                     },
                 )
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RadioButton(selected, onClick = null)
-            Text(stringResource(shape?.titleId ?: target.defaultLabel), Modifier.weight(1f))
+            RadioButton(selected, onClick = null, colors = settingsRadioColors())
+            Text(
+                stringResource(shape?.titleId ?: target.defaultLabel),
+                Modifier.weight(1f),
+                style =
+                    if (selected) {
+                        MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                    } else {
+                        MaterialTheme.typography.bodyMedium
+                    },
+                color = colors.onSurface,
+            )
             ShapeOutline(shape?.pathString ?: defaultPreviewPath(context, target))
         }
     }
@@ -233,8 +304,14 @@ internal fun IconShapeEditorScreen(onBack: () -> Unit, target: ShapeTarget = Sha
         stringResource(target.customTitle),
         onBack,
         actions = {
+            val colors = MaterialTheme.colorScheme
             TextButton(
                 enabled = canApply,
+                colors =
+                    ButtonDefaults.textButtonColors(
+                        contentColor = colors.primary,
+                        disabledContentColor = commandSectionLabelColor(),
+                    ),
                 onClick = {
                     LauncherPrefs.get(context)
                         .put(
@@ -244,13 +321,24 @@ internal fun IconShapeEditorScreen(onBack: () -> Unit, target: ShapeTarget = Sha
                     onBack()
                 },
             ) {
-                Text(stringResource(R.string.icon_shape_apply))
+                Text(
+                    stringResource(R.string.icon_shape_apply),
+                    style =
+                        MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
             }
         },
     ) {
-        item("preview") { IconShapeAppPreview(draft.pathString, target) }
+        item("preview") {
+            Box(Modifier.padding(bottom = 12.dp)) { IconShapeAppPreview(draft.pathString, target) }
+        }
         item("top_left") {
-            ShapeCornerEditor(stringResource(R.string.icon_shape_corner_top_left), draft.topLeft) {
+            ShapeCornerEditor(
+                stringResource(R.string.icon_shape_corner_top_left),
+                draft.topLeft,
+                first = true,
+                last = false,
+            ) {
                 serialized = draft.copy(topLeft = it).serialize()
             }
         }
@@ -258,6 +346,8 @@ internal fun IconShapeEditorScreen(onBack: () -> Unit, target: ShapeTarget = Sha
             ShapeCornerEditor(
                 stringResource(R.string.icon_shape_corner_top_right),
                 draft.topRight,
+                first = false,
+                last = false,
             ) {
                 serialized = draft.copy(topRight = it).serialize()
             }
@@ -266,6 +356,8 @@ internal fun IconShapeEditorScreen(onBack: () -> Unit, target: ShapeTarget = Sha
             ShapeCornerEditor(
                 stringResource(R.string.icon_shape_corner_bottom_left),
                 draft.bottomLeft,
+                first = false,
+                last = false,
             ) {
                 serialized = draft.copy(bottomLeft = it).serialize()
             }
@@ -274,6 +366,8 @@ internal fun IconShapeEditorScreen(onBack: () -> Unit, target: ShapeTarget = Sha
             ShapeCornerEditor(
                 stringResource(R.string.icon_shape_corner_bottom_right),
                 draft.bottomRight,
+                first = false,
+                last = true,
             ) {
                 serialized = draft.copy(bottomRight = it).serialize()
             }
@@ -282,19 +376,53 @@ internal fun IconShapeEditorScreen(onBack: () -> Unit, target: ShapeTarget = Sha
 }
 
 @Composable
-private fun ShapeCornerEditor(title: String, corner: ShapeCorner, onChange: (ShapeCorner) -> Unit) {
+private fun ShapeCornerEditor(
+    title: String,
+    corner: ShapeCorner,
+    first: Boolean,
+    last: Boolean,
+    onChange: (ShapeCorner) -> Unit,
+) {
     val format = remember { NumberFormat.getPercentInstance() }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceBright) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.commandGroupSlice(first, last, 16.dp),
+        shape = commandGroupedShape(first, last, 16.dp),
+        color = colors.surfaceContainerLow,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text(format.format(corner.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    title,
+                    Modifier.weight(1f),
+                    style =
+                        MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                ) {
+                    Text(
+                        format.format(corner.size),
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        color = colors.onSurface,
+                    )
+                }
             }
             Slider(
                 value = corner.size,
                 onValueChange = { onChange(corner.copy(size = (it * 100).roundToInt() / 100f)) },
                 valueRange = 0f..1f,
                 steps = 99,
+                colors = settingsSliderColors(),
                 modifier =
                     Modifier.semantics {
                         contentDescription = title
@@ -303,9 +431,25 @@ private fun ShapeCornerEditor(title: String, corner: ShapeCorner, onChange: (Sha
             )
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CornerStyle.entries.forEach { style ->
+                    val selected = corner.style == style
                     FilterChip(
-                        selected = corner.style == style,
+                        selected = selected,
                         onClick = { onChange(corner.copy(style = style)) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                containerColor = colors.surfaceContainerHigh,
+                                labelColor = colors.onSurfaceVariant,
+                                selectedContainerColor = colors.primary,
+                                selectedLabelColor = colors.onPrimary,
+                            ),
+                        border =
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = colors.outlineVariant,
+                                selectedBorderColor = colors.primary,
+                            ),
                         label = {
                             Text(
                                 stringResource(
@@ -314,7 +458,8 @@ private fun ShapeCornerEditor(title: String, corner: ShapeCorner, onChange: (Sha
                                         CornerStyle.SMOOTH -> R.string.icon_shape_corner_smooth
                                         CornerStyle.CUT -> R.string.icon_shape_corner_cut
                                     }
-                                )
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
                             )
                         },
                     )
@@ -327,10 +472,13 @@ private fun ShapeCornerEditor(title: String, corner: ShapeCorner, onChange: (Sha
 @Composable
 private fun ShapeHeading(title: String) {
     Text(
-        title,
-        Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
+        title.uppercase(),
+        Modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp).semantics { heading() },
+        fontFamily = FontFamily.Monospace,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.05.sp,
+        color = commandSectionLabelColor(),
     )
 }
 
@@ -341,7 +489,7 @@ private fun ShapeScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
@@ -352,8 +500,9 @@ private fun ShapeScaffold(
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 Modifier.widthIn(max = 840.dp).fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding =
+                    PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
                 content = content,
             )
         }
@@ -380,7 +529,10 @@ private fun defaultPreviewPath(context: Context, target: ShapeTarget): String {
 
 /** Shared wallpaper card also used by the icon pack screen. Loading follows the composition. */
 @Composable
-internal fun SettingsPreviewCard(content: @Composable (ImageView?) -> Unit) {
+internal fun SettingsPreviewCard(
+    modifier: Modifier = Modifier,
+    content: @Composable (ImageView?) -> Unit,
+) {
     val context = LocalContext.current
     var wallpaperView by remember { mutableStateOf<ImageView?>(null) }
     val wallpaper by
@@ -388,9 +540,12 @@ internal fun SettingsPreviewCard(content: @Composable (ImageView?) -> Unit) {
             value =
                 withContext(Dispatchers.IO) { PreviewWallpaper.load(context.applicationContext) }
         }
+    val colors = MaterialTheme.colorScheme
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
         Box(Modifier.fillMaxWidth()) {
             AndroidView(

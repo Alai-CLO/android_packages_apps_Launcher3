@@ -15,13 +15,16 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -37,7 +40,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -85,7 +90,7 @@ private fun AppListScaffold(
     content: LazyListScope.(String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
@@ -109,14 +114,15 @@ private fun AppListScaffold(
         ) {
             LazyColumn(
                 Modifier.widthIn(max = 840.dp).fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding =
+                    PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 item("search") {
                     SettingsSearchField(
                         query,
                         { query = it },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                     )
                 }
                 content(query.trim())
@@ -200,11 +206,13 @@ private fun PinnedAppsScreen(onBack: () -> Unit) {
         if (filtered == null) item("loading") { AppLoading() }
         else {
             if (filtered.isEmpty()) item("empty") { EmptyApps(query) }
-            items(filtered, key = { it.key }) { app ->
+            itemsIndexed(filtered, key = { _, it -> it.key }) { index, app ->
                 val checked = app.key in pinned
                 AppChoiceRow(
                     app,
                     checked,
+                    index == 0,
+                    index == filtered.lastIndex,
                     Modifier.animateItem().toggleable(checked, role = Role.Checkbox) {
                         pinned = if (it) pinned + app.key else pinned - app.key
                         prefs
@@ -213,7 +221,7 @@ private fun PinnedAppsScreen(onBack: () -> Unit) {
                             .apply()
                     },
                 ) {
-                    Checkbox(checked, onCheckedChange = null)
+                    Checkbox(checked, onCheckedChange = null, colors = settingsCheckboxColors())
                 }
             }
         }
@@ -270,11 +278,13 @@ private fun NotificationDotBlocklistScreen(onBack: () -> Unit) {
         if (filtered == null) item("loading") { AppLoading() }
         else {
             if (filtered.isEmpty()) item("empty") { EmptyApps(query) }
-            items(filtered, key = { it.key }) { app ->
+            itemsIndexed(filtered, key = { _, it -> it.key }) { index, app ->
                 val checked = app.key in blocked
                 AppChoiceRow(
                     app,
                     checked,
+                    index == 0,
+                    index == filtered.lastIndex,
                     Modifier.animateItem().toggleable(checked, role = Role.Checkbox) {
                         blocked = if (it) blocked + app.key else blocked - app.key
                         prefs
@@ -286,7 +296,7 @@ private fun NotificationDotBlocklistScreen(onBack: () -> Unit) {
                             .apply()
                     },
                 ) {
-                    Checkbox(checked, onCheckedChange = null)
+                    Checkbox(checked, onCheckedChange = null, colors = settingsCheckboxColors())
                 }
             }
         }
@@ -358,7 +368,6 @@ private fun IconPacksScreen(onBack: () -> Unit) {
         onBack,
         actions = {
             IconButton(
-                shapes = IconButtonDefaults.shapes(),
                 onClick = {
                     val intent =
                         PackageManagerHelper.getMarketSearchIntent(
@@ -379,9 +388,12 @@ private fun IconPacksScreen(onBack: () -> Unit) {
     ) { query ->
         if (query.isEmpty())
             item("reshape") {
+                val colors = MaterialTheme.colorScheme
                 Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceBright,
+                    modifier = Modifier.padding(bottom = 10.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surfaceContainerLow,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
                 ) {
                     Row(
                         Modifier.fillMaxWidth()
@@ -394,19 +406,23 @@ private fun IconPacksScreen(onBack: () -> Unit) {
                                     reshape = it
                                 },
                             )
-                            .padding(20.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 stringResource(R.string.icon_shape_reshape_pack_title),
-                                style = MaterialTheme.typography.titleMedium,
+                                style =
+                                    MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                color = colors.onSurface,
                             )
                             Text(
                                 stringResource(R.string.icon_shape_reshape_pack_summary),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
                             )
                         }
                         Switch(
@@ -420,10 +436,10 @@ private fun IconPacksScreen(onBack: () -> Unit) {
             }
         if (query.isEmpty() && preview.isNotEmpty())
             item("preview") {
-                SettingsPreviewCard {
+                SettingsPreviewCard(Modifier.padding(bottom = 12.dp)) {
                     LazyRow(
-                        contentPadding = PaddingValues(24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        contentPadding = PaddingValues(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(preview) { AppIcon(it) }
                     }
@@ -433,10 +449,12 @@ private fun IconPacksScreen(onBack: () -> Unit) {
         if (filtered == null) item("loading") { AppLoading() }
         else {
             if (filtered.isEmpty()) item("empty") { EmptyApps(query) }
-            items(filtered, key = { it.key }) { app ->
+            itemsIndexed(filtered, key = { _, it -> it.key }) { index, app ->
                 AppChoiceRow(
                     app,
                     selected == app.key,
+                    index == 0,
+                    index == filtered.lastIndex,
                     Modifier.animateItem()
                         .selectable(
                             selected == app.key,
@@ -453,7 +471,6 @@ private fun IconPacksScreen(onBack: () -> Unit) {
                         }
                     if (intent != null)
                         IconButton(
-                            shapes = IconButtonDefaults.shapes(),
                             onClick = {
                                 try {
                                     context.startActivity(intent)
@@ -463,9 +480,15 @@ private fun IconPacksScreen(onBack: () -> Unit) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.OpenInNew,
                                 stringResource(R.string.search_action_open, app.label),
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    RadioButton(selected == app.key, onClick = null)
+                    RadioButton(
+                        selected == app.key,
+                        onClick = null,
+                        colors = settingsRadioColors(),
+                    )
                 }
             }
         }
@@ -476,29 +499,41 @@ private fun IconPacksScreen(onBack: () -> Unit) {
 private fun AppChoiceRow(
     app: AppChoice,
     selected: Boolean,
+    first: Boolean,
+    last: Boolean,
     modifier: Modifier,
     trailing: @Composable RowScope.() -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        color =
-            if (selected) MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.surfaceBright,
+        modifier = modifier.commandGroupSlice(first, last, 16.dp),
+        shape = commandGroupedShape(first, last, 16.dp),
+        color = if (selected) colors.surfaceContainerHigh else colors.surfaceContainerLow,
     ) {
         Row(
             Modifier.fillMaxWidth()
-                .heightIn(min = 88.dp)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .heightIn(min = 62.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (app.icon != null) AppIcon(app.icon)
-            else Icon(Icons.Rounded.Palette, null, Modifier.size(48.dp))
+            else
+                Surface(
+                    modifier = Modifier.size(40.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surfaceContainerHigh,
+                    contentColor = colors.onSurface,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Palette, null, Modifier.size(20.dp))
+                    }
+                }
             Text(
                 app.label,
                 Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMediumEmphasized,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
             )
             trailing()
         }
@@ -514,7 +549,7 @@ private fun AppIcon(drawable: Drawable) {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
         },
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(40.dp),
         update = { it.setImageDrawable(drawable) },
     )
 }
@@ -582,7 +617,7 @@ class TrustAppsCompose(private val activity: TrustAppsActivity, private val secu
             stringResource(R.string.trust_apps_manager_name),
             activity::finish,
             actions = {
-                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { helpVisible = true }) {
+                IconButton(onClick = { helpVisible = true }) {
                     Icon(
                         Icons.AutoMirrored.Rounded.HelpOutline,
                         stringResource(R.string.trust_apps_help),
@@ -594,21 +629,28 @@ class TrustAppsCompose(private val activity: TrustAppsActivity, private val secu
             if (filtered == null) item("loading") { AppLoading() }
             else {
                 if (filtered.isEmpty()) item("empty") { EmptyApps(query) }
-                items(filtered, key = { it.component.packageName }) { entry ->
+                itemsIndexed(filtered, key = { _, it -> it.component.packageName }) { index, entry ->
                     val component = entry.component
+                    val colors = MaterialTheme.colorScheme
                     AppChoiceRow(
                         AppChoice(component.packageName, component.label, component.icon),
                         entry.hidden || entry.protected,
+                        index == 0,
+                        index == filtered.lastIndex,
                         Modifier.animateItem(),
                     ) {
                         IconToggleButton(
-                            shapes = IconButtonDefaults.toggleableShapes(),
                             checked = entry.hidden,
                             onCheckedChange = {
                                 component.invertVisibility()
                                 activity.onHiddenItemChanged(component)
                                 setItems(entries.orEmpty().map { it.component })
                             },
+                            colors =
+                                IconButtonDefaults.iconToggleButtonColors(
+                                    checkedContentColor = colors.primary,
+                                    contentColor = colors.onSurfaceVariant,
+                                ),
                         ) {
                             Icon(
                                 painterResource(
@@ -620,13 +662,17 @@ class TrustAppsCompose(private val activity: TrustAppsActivity, private val secu
                         }
                         if (secure)
                             IconToggleButton(
-                                shapes = IconButtonDefaults.toggleableShapes(),
                                 checked = entry.protected,
                                 onCheckedChange = {
                                     component.invertProtection()
                                     activity.onProtectedItemChanged(component)
                                     setItems(entries.orEmpty().map { it.component })
                                 },
+                                colors =
+                                    IconButtonDefaults.iconToggleButtonColors(
+                                        checkedContentColor = colors.primary,
+                                        contentColor = colors.onSurfaceVariant,
+                                    ),
                             ) {
                                 Icon(
                                     painterResource(
@@ -640,27 +686,61 @@ class TrustAppsCompose(private val activity: TrustAppsActivity, private val secu
                 }
             }
         }
-        if (helpVisible)
+        if (helpVisible) {
+            val colors = MaterialTheme.colorScheme
             AlertDialog(
                 onDismissRequest = { helpVisible = false },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = colors.surfaceContainerLow,
+                titleContentColor = colors.onSurface,
+                textContentColor = colors.onSurfaceVariant,
                 title = {
                     Text(
                         stringResource(R.string.trust_apps_help),
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        style =
+                            MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 18.sp,
+                            ),
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Text(stringResource(R.string.trust_apps_info_hidden))
-                        Text(stringResource(R.string.trust_apps_info_protected))
-                        if (!secure) Text(stringResource(R.string.trust_apps_no_lock_error))
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(
+                            stringResource(R.string.trust_apps_info_hidden),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            stringResource(R.string.trust_apps_info_protected),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (!secure)
+                            Text(
+                                stringResource(R.string.trust_apps_no_lock_error),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { helpVisible = false }) {
-                        Text(stringResource(android.R.string.ok))
+                    Button(
+                        onClick = { helpVisible = false },
+                        shape = RoundedCornerShape(10.dp),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
+                            ),
+                    ) {
+                        Text(
+                            stringResource(android.R.string.ok),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                        )
                     }
                 },
             )
+        }
     }
 }

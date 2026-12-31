@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -88,7 +89,8 @@ internal fun DockSearchWidgetPreview(info: AppWidgetProviderInfo?, modifier: Mod
         } else {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
