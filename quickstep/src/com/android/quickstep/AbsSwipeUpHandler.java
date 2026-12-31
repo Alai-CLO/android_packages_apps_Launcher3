@@ -4357,6 +4357,15 @@ public abstract class AbsSwipeUpHandler<
                     }
                 });
             }
+            DeviceProfile dpForCapsule = mContainer == null ? null : mContainer.getDeviceProfile();
+            if (homeAnimFactory.isCapsule() && dpForCapsule != null && windowAnim.length > 0
+                    && windowAnim[0] != null) {
+                homeAnimFactory.setCapsuleGesture(
+                        windowAnim[0].getStartRect(),
+                        velocityPxPerMs,
+                        dpForCapsule.getDeviceProperties().getWidthPx(),
+                        dpForCapsule.getDeviceProperties().getHeightPx());
+            }
             mRunningWindowAnim = new RunningWindowAnim[windowAnim.length];
             for (int i = 0, windowAnimLength = windowAnim.length; i < windowAnimLength; i++) {
                 RectFSpringAnim windowAnimation = windowAnim[i];

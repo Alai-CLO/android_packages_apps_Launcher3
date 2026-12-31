@@ -153,6 +153,9 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
             float startRadius = mRemoteTargetHandles[0].getTaskViewSimulator().getScaledCornerRadius();
             float endRadius = islandTarget.height() / 2f;
             return new LauncherHomeAnimationFactory() {
+                private float mTargetRotationDeg;
+                private int mScreenHeight;
+
                 @Override
                 public RectF getWindowTargetRect() {
                     return islandTarget;
@@ -161,6 +164,26 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                 @Override
                 public boolean isWidget() {
                     return true;
+                }
+
+                @Override
+                public boolean isCapsule() {
+                    return true;
+                }
+
+                @Override
+                public void setCapsuleGesture(RectF startRect, android.graphics.PointF velocityPxPerMs,
+                        int screenWidth, int screenHeight) {
+                    mScreenHeight = screenHeight;
+                    mTargetRotationDeg = LunarisBarAnimation.computeTargetRotation(
+                            startRect, islandTarget, velocityPxPerMs, screenWidth);
+                }
+
+                @Override
+                public void applyCapsuleTransform(android.graphics.Matrix matrix,
+                        RectF windowRect, float progress) {
+                    LunarisBarAnimation.applyWindowLean(
+                            matrix, windowRect, progress, mTargetRotationDeg, mScreenHeight);
                 }
 
                 @Override

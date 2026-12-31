@@ -338,6 +338,8 @@ public class FallbackSwipeHandler extends
         private final RectF mTargetRect = new RectF();
         @Nullable private final RectF mIslandTarget;
         private final float mIslandStartRadius;
+        private float mCapsuleTargetRotationDeg;
+        private int mCapsuleScreenHeight;
         private SurfaceControl mSurfaceControl;
 
         private boolean mAnimationFinished;
@@ -399,6 +401,28 @@ public class FallbackSwipeHandler extends
         @Override
         public boolean isWidget() {
             return mIslandTarget != null;
+        }
+
+        @Override
+        public boolean isCapsule() {
+            return mIslandTarget != null;
+        }
+
+        @Override
+        public void setCapsuleGesture(RectF startRect, android.graphics.PointF velocityPxPerMs,
+                int screenWidth, int screenHeight) {
+            if (mIslandTarget == null) return;
+            mCapsuleScreenHeight = screenHeight;
+            mCapsuleTargetRotationDeg = LunarisBarAnimation.computeTargetRotation(
+                    startRect, mIslandTarget, velocityPxPerMs, screenWidth);
+        }
+
+        @Override
+        public void applyCapsuleTransform(android.graphics.Matrix matrix,
+                RectF windowRect, float progress) {
+            if (mIslandTarget == null) return;
+            LunarisBarAnimation.applyWindowLean(
+                    matrix, windowRect, progress, mCapsuleTargetRotationDeg, mCapsuleScreenHeight);
         }
 
         @Override

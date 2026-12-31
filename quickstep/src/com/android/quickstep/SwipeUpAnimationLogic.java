@@ -23,6 +23,7 @@ import android.animation.Animator;
 import android.content.Context;
 import android.graphics.Matrix;
 import android.graphics.Matrix.ScaleToFit;
+import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.RemoteAnimationTarget;
@@ -43,7 +44,9 @@ import com.android.launcher3.views.ClipIconView;
 import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle;
 import com.android.quickstep.orientation.RecentsPagedOrientationHandler;
 import com.android.quickstep.util.AnimatorControllerWithResistance;
+import com.android.quickstep.util.LunarisBarAnimation;
 import com.android.quickstep.util.RectFSpringAnim;
+import com.android.quickstep.util.RectFSpringAnim.CapsuleSpringConfig;
 import com.android.quickstep.util.RectFSpringAnim.DefaultSpringConfig;
 import com.android.quickstep.util.RectFSpringAnim.QsbSpringConfig;
 import com.android.quickstep.util.RectFSpringAnim.TaskbarHotseatSpringConfig;
@@ -215,6 +218,15 @@ public abstract class SwipeUpAnimationLogic implements
         public boolean isQsb() {
             return false;
         }
+
+        public boolean isCapsule() {
+            return false;
+        }
+
+        public void setCapsuleGesture(RectF startRect, PointF velocityPxPerMs,
+                int screenWidth, int screenHeight) {}
+
+        public void applyCapsuleTransform(Matrix matrix, RectF windowRect, float progress) {}
 
         public @NonNull RectF getWindowTargetRect() {
             PagedOrientationHandler orientationHandler = getOrientationHandler();
@@ -416,13 +428,15 @@ public abstract class SwipeUpAnimationLogic implements
         boolean useTaskbarHotseatParams =
                 mDp.getDeviceProperties().getTaskbarConfiguration().isTaskbarPresent()
                 && homeAnimationFactory.isInHotseat();
-        RectFSpringAnim anim = homeAnimationFactory.isQsb()
-                ? new RectFSpringAnim(new QsbSpringConfig(mContext, mDp, startRect, targetRect))
-                : new RectFSpringAnim(useTaskbarHotseatParams
-                        ? new TaskbarHotseatSpringConfig(mContext, mDp, startRect, targetRect)
-                        : (homeAnimationFactory.isWidget()
-                                ? new WidgetSpringConfig(mContext, mDp, startRect, targetRect)
-                                : new DefaultSpringConfig(mContext, mDp, startRect, targetRect)));
+        RectFSpringAnim anim = homeAnimationFactory.isCapsule()
+                ? new RectFSpringAnim(new CapsuleSpringConfig(mContext, mDp, startRect, targetRect))
+                : homeAnimationFactory.isQsb()
+                        ? new RectFSpringAnim(new QsbSpringConfig(mContext, mDp, startRect, targetRect))
+                        : new RectFSpringAnim(useTaskbarHotseatParams
+                                ? new TaskbarHotseatSpringConfig(mContext, mDp, startRect, targetRect)
+                                : (homeAnimationFactory.isWidget()
+                                        ? new WidgetSpringConfig(mContext, mDp, startRect, targetRect)
+                                        : new DefaultSpringConfig(mContext, mDp, startRect, targetRect)));
         homeAnimationFactory.setAnimation(anim);
 
         SpringAnimationRunner runner = new SpringAnimationRunner(
@@ -510,7 +524,24 @@ public abstract class SwipeUpAnimationLogic implements
             mHomeAnim.setPlayFraction(progress);
             if (mTargetTaskView == null) {
                 mHomeToWindowPositionMap.mapRect(mWindowCurrentRect, currentRect);
-                if (mAnimationFactory.shouldCropWindowToTarget()) {
+                if (mAnimationFactory.isCapsule()) {
+                    RectF targetRect = mAnimationFactory.getWindowTargetRect();
+                    float scale = mCropRectF.height() > mCropRectF.width()
+                            ? Math.min(mWindowCurrentRect.width() / mCropRectF.width(), 1f)
+                            : Math.min(mWindowCurrentRect.height() / mCropRectF.height(), 1f);
+                    LunarisBarAnimation.computeCropRect(mCropRectF, targetRect, progress, mCropRect);
+                    float cropShiftX = mCropRect.left * scale;
+                    float cropShiftY = mCropRect.top * scale;
+                    mMatrix.setScale(scale, scale);
+                    mMatrix.postTranslate(
+                            mWindowCurrentRect.left - cropShiftX,
+                            mWindowCurrentRect.top - cropShiftY);
+                    mAnimationFactory.applyCapsuleTransform(mMatrix, mWindowCurrentRect, progress);
+                    float windowRadius = mAnimationFactory.getWindowCornerRadius(progress);
+                    if (windowRadius >= 0f && scale > 0f) {
+                        cornerRadius = windowRadius / scale;
+                    }
+                } else if (mAnimationFactory.shouldCropWindowToTarget()) {
                     RectF cropRectF = new RectF();
                     float scale;
                     if (mCropRectF.height() > mCropRectF.width()) {

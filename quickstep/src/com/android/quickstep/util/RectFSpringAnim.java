@@ -154,6 +154,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     protected final float mRectStiffness;
     protected final float mRectDamping;
     private final boolean mQsb;
+    private final boolean mCapsule;
     private final boolean mHomeUpTuning;
 
     public RectFSpringAnim(SpringConfig config) {
@@ -171,12 +172,17 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         mRectStiffness = config.rectStiffness * config.stiffnessScale;
         mRectDamping = config.rectDamping;
         mQsb = config instanceof QsbSpringConfig;
+        mCapsule = config instanceof CapsuleSpringConfig;
         mHomeUpTuning = config.homeUpTuning;
         mCurrentY = getTrackedYFromRect(mStartRect);
     }
 
     public RectF getTargetRect() {
         return mTargetRect;
+    }
+
+    public RectF getStartRect() {
+        return mStartRect;
     }
 
     private float getTrackedYFromRect(RectF rect) {
@@ -283,11 +289,14 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         float endY = getTrackedYFromRect(mTargetRect);
         float minVisibleChange = Math.abs(1f / mStartRect.height());
 
-        if (mHomeUpTuning) {
+        if (mHomeUpTuning || mCapsule) {
             // Preserve exact 2D tangential direction for smooth circular/arc fling trails
             float speed = (float) Math.hypot(xVelocityPxPerS, yVelocityPxPerS);
             float minSpeed = Math.min(sCachedMinVelocityXPxPerS, sCachedMinVelocityYPxPerS);
             float maxSpeed = Math.max(sCachedMaxVelocityXPxPerS, sCachedMaxVelocityYPxPerS);
+            if (mCapsule) {
+                minSpeed = Math.min(minSpeed, 200f);
+            }
             if (speed > 0f && speed < minSpeed) {
                 float ratio = minSpeed / speed;
                 xVelocityPxPerS *= ratio;
@@ -336,8 +345,9 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                         .setStartVelocity(yVelocityPxPerS)
                         .addEndListener(onYEndListener);
 
-        float scaleStartVelocity = mHomeUpTuning
-                ? (float) Math.hypot(velocityPxPerMs.x, velocityPxPerMs.y) * 0.35f * minVisibleChange
+        float scaleStartVelocity = (mHomeUpTuning || mCapsule)
+                ? (float) Math.hypot(velocityPxPerMs.x, velocityPxPerMs.y)
+                        * (mCapsule ? 0.25f : 0.35f) * minVisibleChange
                 : velocityPxPerMs.y * minVisibleChange;
         mRectScaleAnim =
                 new SpringAnimation(this, RECT_SCALE_PROGRESS)
@@ -625,6 +635,24 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         }
     }
 
+
+    /**
+     * Spring tuning extracted from OxygenOS A17 capsule closes (stiffness 200-250, damping
+     * 0.85-0.88) preserving the full 2D swipe vector so angled flicks curve into the capsule.
+     */
+    public static final class CapsuleSpringConfig extends DefaultSpringConfig {
+        public CapsuleSpringConfig(Context context, DeviceProfile deviceProfile,
+                RectF startRect, RectF targetRect) {
+            super(context, deviceProfile, startRect, targetRect);
+            tracking = TRACKING_CENTER;
+            stiffnessX = 220f;
+            stiffnessY = 220f;
+            rectStiffness = 225f;
+            dampingX = 0.85f;
+            dampingY = 0.85f;
+            rectDamping = 0.88f;
+        }
+    }
 
     /**
      * Spring configuration parameters for widgets.
