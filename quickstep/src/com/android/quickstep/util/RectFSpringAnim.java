@@ -319,6 +319,16 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                     sCachedFallOffFactor);
         }
 
+        if (mCapsule) {
+            // Keep lateral glide magnetic and avoid flinging the top edge above the capsule.
+            xVelocityPxPerS = Math.max(-900f, Math.min(900f, xVelocityPxPerS * 0.20f));
+            if (mTracking == TRACKING_TOP && startY <= endY + 120f) {
+                yVelocityPxPerS = Math.max(-250f, Math.min(600f, yVelocityPxPerS * 0.12f));
+            } else {
+                yVelocityPxPerS = Math.max(-1000f, Math.min(1000f, yVelocityPxPerS * 0.22f));
+            }
+        }
+
         if (mQsb) {
             xVelocityPxPerS *= 0.4f;
             yVelocityPxPerS *= 0.4f;
@@ -345,10 +355,13 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                         .setStartVelocity(yVelocityPxPerS)
                         .addEndListener(onYEndListener);
 
-        float scaleStartVelocity = (mHomeUpTuning || mCapsule)
-                ? (float) Math.hypot(velocityPxPerMs.x, velocityPxPerMs.y)
-                        * (mCapsule ? 0.25f : 0.35f) * minVisibleChange
-                : velocityPxPerMs.y * minVisibleChange;
+        float scaleStartVelocity = mCapsule
+                ? Math.min(2.4f,
+                        (float) Math.hypot(velocityPxPerMs.x, velocityPxPerMs.y) * 0.30f)
+                : (mHomeUpTuning
+                        ? (float) Math.hypot(velocityPxPerMs.x, velocityPxPerMs.y)
+                                * 0.35f * minVisibleChange
+                        : velocityPxPerMs.y * minVisibleChange);
         mRectScaleAnim =
                 new SpringAnimation(this, RECT_SCALE_PROGRESS)
                         .setSpring(
@@ -417,8 +430,15 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         if (!mOnUpdateListeners.isEmpty()) {
             float startWidth = mStartRect.width();
             float startHeight = mStartRect.height();
-            float currentWidth = startWidth + mCurrentScaleProgress * (mTargetRect.width() - startWidth);
-            float currentHeight = startHeight + mCurrentScaleProgress * (mTargetRect.height() - startHeight);
+            float widthProgress = mCurrentScaleProgress;
+            float heightProgress = mCurrentScaleProgress;
+            if (mCapsule) {
+                float p = Math.max(0f, Math.min(1f, mCurrentScaleProgress));
+                widthProgress = LunarisBarAnimation.getWidthProgress(p);
+                heightProgress = LunarisBarAnimation.getHeightProgress(p);
+            }
+            float currentWidth = startWidth + widthProgress * (mTargetRect.width() - startWidth);
+            float currentHeight = startHeight + heightProgress * (mTargetRect.height() - startHeight);
             float halfWidth = currentWidth / 2;
             float centerX = mCurrentCenterX;
             float y = mCurrentY;
@@ -428,6 +448,20 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                         LANDING_START_PROGRESS, LANDING_END_PROGRESS, 0f, 1f, ACCELERATE);
                 centerX += pull * (mTargetRect.centerX() - centerX);
                 y += pull * (getTrackedYFromRect(mTargetRect) - y);
+            }
+            if (mCapsule) {
+                if (mTracking == TRACKING_TOP) {
+                    if (mStartRect.top < mTargetRect.top) {
+                        float t = Math.max(0f, Math.min(1f, mCurrentScaleProgress / 0.22f));
+                        float eased = t * t * (3f - 2f * t);
+                        float minTop = Math.max(0f, mStartRect.top);
+                        y = minTop + (mTargetRect.top - minTop) * eased;
+                    } else {
+                        y = Math.max(mTargetRect.top, y);
+                    }
+                } else if (mTracking == TRACKING_BOTTOM) {
+                    y = Math.min(Math.max(mStartRect.bottom, mTargetRect.bottom), y);
+                }
             }
             switch (mTracking) {
                 case TRACKING_TOP:
@@ -637,20 +671,20 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
 
 
     /**
-     * Spring tuning extracted from OxygenOS A17 capsule closes (stiffness 200-250, damping
-     * 0.85-0.88) preserving the full 2D swipe vector so angled flicks curve into the capsule.
+     * Spring tuning matching OxygenOS / ColorOS 15 capsule closes: anchor the leading edge so
+     * the window never clips past the screen or capsule, damp lateral drift, and settle cleanly.
      */
     public static final class CapsuleSpringConfig extends DefaultSpringConfig {
         public CapsuleSpringConfig(Context context, DeviceProfile deviceProfile,
                 RectF startRect, RectF targetRect) {
             super(context, deviceProfile, startRect, targetRect);
-            tracking = TRACKING_CENTER;
-            stiffnessX = 220f;
-            stiffnessY = 220f;
-            rectStiffness = 225f;
-            dampingX = 0.85f;
-            dampingY = 0.85f;
-            rectDamping = 0.88f;
+            tracking = targetRect.centerY() > startRect.centerY() ? TRACKING_BOTTOM : TRACKING_TOP;
+            stiffnessX = 360f;
+            stiffnessY = 340f;
+            rectStiffness = 340f;
+            dampingX = 0.98f;
+            dampingY = 0.98f;
+            rectDamping = 0.98f;
         }
     }
 

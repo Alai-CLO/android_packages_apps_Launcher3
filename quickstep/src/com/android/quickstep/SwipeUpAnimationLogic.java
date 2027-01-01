@@ -526,21 +526,13 @@ public abstract class SwipeUpAnimationLogic implements
                 mHomeToWindowPositionMap.mapRect(mWindowCurrentRect, currentRect);
                 if (mAnimationFactory.isCapsule()) {
                     RectF targetRect = mAnimationFactory.getWindowTargetRect();
-                    float scale = mCropRectF.height() > mCropRectF.width()
-                            ? Math.min(mWindowCurrentRect.width() / mCropRectF.width(), 1f)
-                            : Math.min(mWindowCurrentRect.height() / mCropRectF.height(), 1f);
-                    LunarisBarAnimation.computeCropRect(mCropRectF, targetRect, progress, mCropRect);
-                    float cropShiftX = mCropRect.left * scale;
-                    float cropShiftY = mCropRect.top * scale;
-                    mMatrix.setScale(scale, scale);
-                    mMatrix.postTranslate(
-                            mWindowCurrentRect.left - cropShiftX,
-                            mWindowCurrentRect.top - cropShiftY);
+                    float scale = LunarisBarAnimation.computeCenterCrop(
+                            mCropRectF, mWindowCurrentRect, mCropRect, mMatrix);
                     mAnimationFactory.applyCapsuleTransform(mMatrix, mWindowCurrentRect, progress);
-                    float windowRadius = mAnimationFactory.getWindowCornerRadius(progress);
-                    if (windowRadius >= 0f && scale > 0f) {
-                        cornerRadius = windowRadius / scale;
-                    }
+                    float windowRadius = LunarisBarAnimation.getCornerRadius(
+                            mStartRadius * scale, mWindowCurrentRect, progress);
+                    cornerRadius = scale > 0f ? windowRadius / scale : 0f;
+                    alpha = LunarisBarAnimation.getWindowAlpha(progress, currentRect, targetRect);
                 } else if (mAnimationFactory.shouldCropWindowToTarget()) {
                     RectF cropRectF = new RectF();
                     float scale;

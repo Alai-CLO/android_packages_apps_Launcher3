@@ -24,6 +24,7 @@ import android.view.animation.PathInterpolator
 import com.android.app.animation.Interpolators
 import com.android.launcher3.Utilities
 import com.android.launcher3.views.ActivityContext
+import com.android.quickstep.util.LunarisBarAnimation
 import com.android.quickstep.util.RectFSpringAnim.OnUpdateListener
 import com.android.quickstep.util.SurfaceTransaction
 import com.android.quickstep.util.SurfaceTransactionApplier
@@ -97,6 +98,8 @@ constructor(
 
     private var lastCornerRadius = -1f
 
+    protected open fun isCapsule(): Boolean = false
+
     protected fun getCurrentLauncherRect(): RectF = launcherRect
 
     protected fun getCurrentMatrix(): Matrix = currentWindowMatrix
@@ -127,12 +130,22 @@ constructor(
                 val scale: Float
 
                 // We need to infer the crop (we crop the window to match the currentRectF).
-                if (windowStartBounds.height() > windowStartBounds.width()) {
+                if (isCapsule()) {
+                    scale =
+                        LunarisBarAnimation.computeCenterCrop(
+                            windowOriginalBounds,
+                            currentAnimTargetRectF,
+                            tmpRect,
+                            matrix,
+                        )
+                } else if (windowStartBounds.height() > windowStartBounds.width()) {
                     scale =
                         (currentAnimTargetRectF.width() / windowOriginalBounds.width())
                             .coerceAtMost(1f)
                     val unscaledHeight = currentAnimTargetRectF.height() / scale
                     tmpRectF.set(0f, 0f, windowOriginalBounds.width(), unscaledHeight)
+                    matrix.setScale(scale, scale)
+                    matrix.postTranslate(currentAnimTargetRectF.left, currentAnimTargetRectF.top)
                 } else {
                     scale =
                         (currentAnimTargetRectF.height() / windowOriginalBounds.height())
@@ -140,20 +153,26 @@ constructor(
 
                     val unscaledWidth = currentAnimTargetRectF.width() / scale
                     tmpRectF.set(0f, 0f, unscaledWidth, windowOriginalBounds.height())
+                    matrix.setScale(scale, scale)
+                    matrix.postTranslate(currentAnimTargetRectF.left, currentAnimTargetRectF.top)
                 }
 
-                // Match size and position of currentRect.
-                matrix.setScale(scale, scale)
-                matrix.postTranslate(currentAnimTargetRectF.left, currentAnimTargetRectF.top)
-
                 currentWindowMatrix.set(matrix)
-                tmpRectF.round(tmpRect)
+                if (!isCapsule()) {
+                    tmpRectF.round(tmpRect)
+                }
                 builder
                     .setMatrix(matrix)
                     .setWindowCrop(tmpRect)
                     .setAlpha(getWindowAlpha(progress))
-                val cornerRadius = windowCornerRadius ?: (getCornerRadius(progress) / scale)
-                if (kotlin.math.abs(lastCornerRadius - cornerRadius) >= 4f || progress >= 1f) {
+                val cornerRadius =
+                    if (isCapsule()) {
+                        (windowCornerRadius ?: getCornerRadius(progress)) / scale
+                    } else {
+                        windowCornerRadius ?: (getCornerRadius(progress) / scale)
+                    }
+                val radiusStep = if (isCapsule()) 1f else 4f
+                if (kotlin.math.abs(lastCornerRadius - cornerRadius) >= radiusStep || progress >= 1f) {
                     builder.setCornerRadius(cornerRadius)
                     lastCornerRadius = cornerRadius
                 }

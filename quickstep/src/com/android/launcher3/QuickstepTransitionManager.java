@@ -169,6 +169,7 @@ import com.android.quickstep.util.FolderCoverCloseAnimation;
 import com.android.quickstep.util.LunarisBarAnimation;
 import com.android.quickstep.util.MultiValueUpdateListener;
 import com.android.quickstep.util.RectFSpringAnim;
+import com.android.quickstep.util.RectFSpringAnim.CapsuleSpringConfig;
 import com.android.quickstep.util.RectFSpringAnim.DefaultSpringConfig;
 import com.android.quickstep.util.RectFSpringAnim.QsbSpringConfig;
 import com.android.quickstep.util.RectFSpringAnim.WidgetSpringConfig;
@@ -1851,14 +1852,17 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             targetRect.set(getDefaultWindowTargetRect());
         }
 
-        RectFSpringAnim anim = new RectFSpringAnim(isQsbTarget
-                ? new QsbSpringConfig(mLauncher, mDeviceProfile,
+        RectFSpringAnim anim = new RectFSpringAnim(islandTarget != null
+                ? new CapsuleSpringConfig(mLauncher, mDeviceProfile,
                         closingWindowStartRectF, targetRect)
-                : (floatingWidget != null
-                        ? new WidgetSpringConfig(mLauncher, mDeviceProfile,
+                : (isQsbTarget
+                        ? new QsbSpringConfig(mLauncher, mDeviceProfile,
                                 closingWindowStartRectF, targetRect)
-                        : new DefaultSpringConfig(mLauncher, mDeviceProfile,
-                                closingWindowStartRectF, targetRect)));
+                        : (floatingWidget != null
+                                ? new WidgetSpringConfig(mLauncher, mDeviceProfile,
+                                        closingWindowStartRectF, targetRect)
+                                : new DefaultSpringConfig(mLauncher, mDeviceProfile,
+                                        closingWindowStartRectF, targetRect))));
 
         final int initialScrollX = mLauncher.getWorkspace().getScrollX();
         final RectF overlayRect = new RectF();
@@ -1968,7 +1972,30 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                             super.onUpdate(currentRectF, progress);
                         }
                     });
-        } else if (islandTarget != null || cover != null) {
+        } else if (islandTarget != null) {
+            anim.addOnUpdateListener(new SpringAnimRunner(targets, targetRect,
+                    closingWindowStartRectF, mLauncher, startWindowCornerRadius) {
+                private final RectF mCurrentRectF = new RectF();
+
+                @Override
+                protected boolean isCapsule() {
+                    return true;
+                }
+
+                @Override
+                protected float getWindowAlpha(float progress) {
+                    return LunarisBarAnimation.getWindowAlpha(progress, mCurrentRectF, targetRect);
+                }
+
+                @Override
+                public void onUpdate(RectF currentRectF, float progress) {
+                    mCurrentRectF.set(currentRectF);
+                    setWindowCornerRadius(LunarisBarAnimation.getCornerRadius(
+                            startWindowCornerRadius, currentRectF, progress));
+                    super.onUpdate(currentRectF, progress);
+                }
+            });
+        } else if (cover != null) {
             anim.addOnUpdateListener(new SpringAnimRunner(targets, targetRect,
                     closingWindowStartRectF, mLauncher, startWindowCornerRadius) {
                 protected boolean isWidget() {
@@ -1977,16 +2004,13 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                 @Override
                 protected float getWindowAlpha(float progress) {
-                    return cover != null ? cover.getWindowAlpha(progress)
-                            : LunarisBarAnimation.getWindowAlpha(progress);
+                    return cover.getWindowAlpha(progress);
                 }
 
                 @Override
                 public void onUpdate(RectF currentRectF, float progress) {
-                    setWindowCornerRadius(cover != null
-                            ? cover.getWindowCornerRadius(startWindowCornerRadius, progress)
-                            : LunarisBarAnimation.getCornerRadius(
-                                    startWindowCornerRadius, islandTarget.height() / 2f, progress));
+                    setWindowCornerRadius(
+                            cover.getWindowCornerRadius(startWindowCornerRadius, progress));
                     super.onUpdate(currentRectF, progress);
                 }
             });
